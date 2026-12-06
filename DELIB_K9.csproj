@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <AssemblyName>DELIB_K9</AssemblyName>
+    <RootNamespace>DELIB_K9</RootNamespace>
+    <LangVersion>7.3</LangVersion>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <Version>0.1.0</Version>
+    <ResolveAssemblyReferenceIgnoreTargetFrameworkAttributeVersionMismatch>true</ResolveAssemblyReferenceIgnoreTargetFrameworkAttributeVersionMismatch>
+    <GameInstallDirectory Condition="'$(GameInstallDirectory)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Grand Theft Auto V</GameInstallDirectory>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="All" />
+    <PackageReference Include="RagePluginHook" Version="1.124.0" IncludeAssets="compile" privateAssets="all" />
+    <Reference Include="LSPD First Response">
+      <HintPath>$(GameInstallDirectory)\plugins\LSPD First Response.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="System.Drawing" />
+    <Reference Include="Microsoft.CSharp" />
+  </ItemGroup>
+
+  <Target Name="StageInstallFiles" AfterTargets="Build">
+    <MakeDir Directories="$(MSBuildProjectDirectory)\Install\plugins\LSPDFR" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(MSBuildProjectDirectory)\Install\plugins\LSPDFR" />
+  </Target>
+</Project>
