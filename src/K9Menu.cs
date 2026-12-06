@@ -1,0 +1,272 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Windows.Forms;
+using Rage;
+
+namespace DELIB_K9
+{
+    internal static class K9Menu
+    {
+        private static bool _open;
+        private static bool _keyCapture;
+        private static string _captureCommand;
+        private static int _selected;
+        private static bool _wasUp;
+        private static bool _wasDown;
+        private static bool _wasEnter;
+        private static bool _wasEscape;
+        private static bool _wasBack;
+        private static bool _keybindMode;
+        private static GameFiber _fiber;
+
+        internal static bool Open
+        {
+            get { return _open; }
+        }
+
+        internal static void Toggle()
+        {
+            if (_open) { Close(); return; }
+            _open = true;
+            _selected = 0;
+            if (_fiber != null) _fiber.Abort();
+            _fiber = GameFiber.StartNew(UpdateLoop, "DELIB_K9 menu");
+        }
+
+        internal static void Close()
+        {
+            _open = false;
+            _keyCapture = false;
+            _keybindMode = false;
+            if (_fiber != null) { _fiber.Abort(); _fiber = null; }
+        }
+
+        internal static void Initialize()
+        {
+            Game.RawFrameRender += Render;
+        }
+
+        internal static void Cleanup()
+        {
+            Close();
+            Game.RawFrameRender -= Render;
+        }
+
+        private static void UpdateLoop()
+        {
+            while (_open)
+            {
+                if (_keyCapture)
+                {
+                    Keys captured = CaptureKey();
+                    if (captured != Keys.None)
+                    {
+                        ApplyCapture(_captureCommand, captured);
+                        _keyCapture = false;
+                        _captureCommand = null;
+                    }
+                    if (Game.IsKeyDownRightNow(Keys.Escape))
+                    {
+                        _keyCapture = false;
+                        _captureCommand = null;
+                    }
+                }
+                else
+                {
+                    bool up = Game.IsKeyDownRightNow(Keys.Up);
+                    bool down = Game.IsKeyDownRightNow(Keys.Down);
+                    bool enter = Game.IsKeyDownRightNow(Keys.Enter);
+                    bool escape = Game.IsKeyDownRightNow(Keys.Escape);
+                    bool back = Game.IsKeyDownRightNow(Keys.Back);
+                    List<string> items = Items();
+
+                    if (up && !_wasUp) _selected = (_selected - 1 + items.Count) % items.Count;
+                    if (down && !_wasDown) _selected = (_selected + 1) % items.Count;
+                    if (enter && !_wasEnter) Activate(items[_selected]);
+                    if ((escape && !_wasEscape) || (back && !_wasBack))
+                    {
+                        if (_keybindMode && !_keyCapture) _keybindMode = false;
+                        else Close();
+                    }
+
+                    _wasUp = up;
+                    _wasDown = down;
+                    _wasEnter = enter;
+                    _wasEscape = escape;
+                    _wasBack = back;
+                }
+                GameFiber.Sleep(25);
+            }
+        }
+
+        private static List<string> Items()
+        {
+            var items = new List<string>();
+            if (_keybindMode)
+            {
+                items.Add("Follow: " + KeyName(Config.FollowKey));
+                items.Add("Stay: " + KeyName(Config.StayKey));
+                items.Add("TargetPed: " + KeyName(Config.TargetPedKey));
+                items.Add("TargetVehicle: " + KeyName(Config.TargetVehicleKey));
+                items.Add("Bite: " + KeyName(Config.BiteKey));
+                items.Add("Release: " + KeyName(Config.ReleaseKey));
+                items.Add("Remove: " + KeyName(Config.RemoveKey));
+                items.Add("Back");
+                return items;
+            }
+            if (!K9Partner.IsEquipped)
+            {
+                items.Add("Equip Bite K9 - German Shepherd");
+                items.Add("Equip Drug K9 - Labrador");
+            }
+            else
+            {
+                items.Add("Follow");
+                items.Add("Stay");
+                if (K9Partner.Type == DogType.Bite) items.Add("Target Ped and Bite");
+                if (K9Partner.Type == DogType.Drug)
+                {
+                    items.Add("Target Ped to Search");
+                    items.Add("Target Vehicle to Search");
+                }
+                items.Add("Release Bite");
+                items.Add("Remove K9");
+            }
+            items.Add("Drug Indicator: " + Config.DrugIndicator);
+            items.Add("Keybind Settings");
+            items.Add("Close");
+            return items;
+        }
+
+        private static void Activate(string item)
+        {
+            if (_keybindMode)
+            {
+                if (item == "Back")
+                {
+                    _keybindMode = false;
+                    _selected = 0;
+                    return;
+                }
+                int separator = item.IndexOf(':');
+                if (separator > 0)
+                {
+                    _captureCommand = item.Substring(0, separator).Trim();
+                    _keyCapture = true;
+                }
+                return;
+            }
+            if (item.StartsWith("Equip Bite")) { K9Partner.Equip(DogType.Bite); Close(); return; }
+            if (item.StartsWith("Equip Drug")) { K9Partner.Equip(DogType.Drug); Close(); return; }
+            if (item == "Follow") { K9Partner.DELIB_K9_Follow(); Close(); return; }
+            if (item == "Stay") { K9Partner.DELIB_K9_Stay(); Close(); return; }
+            if (item == "Target Ped and Bite") { Close(); K9Targeting.BeginPedTarget(false); return; }
+            if (item == "Target Ped to Search") { Close(); K9Targeting.BeginPedTarget(true); return; }
+            if (item == "Target Vehicle to Search") { Close(); K9Targeting.BeginVehicleTarget(); return; }
+            if (item == "Release Bite") { K9Partner.DELIB_K9_Release(); Close(); return; }
+            if (item == "Remove K9") { K9Partner.DELIB_K9_Remove(); Close(); return; }
+            if (item.StartsWith("Drug Indicator"))
+            {
+                if (Config.DrugIndicator.Equals("Sit", StringComparison.OrdinalIgnoreCase)) Config.SaveIndicator("Bark");
+                else if (Config.DrugIndicator.Equals("Bark", StringComparison.OrdinalIgnoreCase)) Config.SaveIndicator("Notification");
+                else Config.SaveIndicator("Sit");
+                return;
+            }
+            if (item == "Keybind Settings")
+            {
+                _keybindMode = true;
+                _selected = 0;
+                return;
+            }
+            if (item == "Close") Close();
+        }
+
+        private static Keys CaptureKey()
+        {
+            for (int i = 8; i <= 254; i++)
+            {
+                Keys key = (Keys)i;
+                if (key == Keys.Escape || key == Keys.Enter || key == Keys.Up || key == Keys.Down ||
+                    key == Keys.Left || key == Keys.Right || key == Keys.Back || key == Keys.End)
+                    continue;
+                if (Game.IsKeyDownRightNow(key)) return key;
+            }
+            return Keys.None;
+        }
+
+        private static void ApplyCapture(string command, Keys key)
+        {
+            Config.SaveKey(command, key);
+            switch (command)
+            {
+                case "Follow": Config.FollowKey = key; break;
+                case "Stay": Config.StayKey = key; break;
+                case "TargetPed": Config.TargetPedKey = key; break;
+                case "TargetVehicle": Config.TargetVehicleKey = key; break;
+                case "Bite": Config.BiteKey = key; break;
+                case "Release": Config.ReleaseKey = key; break;
+                case "Remove": Config.RemoveKey = key; break;
+            }
+            Game.DisplayNotification("~b~DELIB_K9~w~ " + command + " key set to " + key);
+        }
+
+        private static string KeyName(Keys key)
+        {
+            return key == Keys.None ? "None" : key.ToString();
+        }
+
+        private static void Render(object sender, GraphicsEventArgs e)
+        {
+            if (!_open) return;
+
+            try
+            {
+                var res = Game.Resolution;
+                float w = Math.Min(430f, res.Width * 0.34f);
+                float h = 470f;
+                float x = res.Width - w - 26f;
+                float y = 70f;
+                var g = e.Graphics;
+                g.DrawRectangle(new RectangleF(x, y, w, h), Color.FromArgb(238, 8, 18, 28));
+                g.DrawRectangle(new RectangleF(x, y, 5f, h), Color.FromArgb(255, 57, 130, 181));
+
+                g.DrawText("DELIB K9", "Arial", 22f, new PointF(x + 24f, y + 18f), Color.FromArgb(255, 240, 248, 255));
+                g.DrawText(K9Partner.IsEquipped
+                    ? K9Partner.Type + " partner equipped"
+                    : "No partner equipped", "Arial", 12f, new PointF(x + 24f, y + 48f),
+                    Color.FromArgb(255, 140, 175, 205));
+
+                List<string> items = Items();
+                float rowY = y + 82f;
+                for (int i = 0; i < items.Count; i++)
+                {
+                    bool selected = i == _selected;
+                    if (selected)
+                        g.DrawRectangle(new RectangleF(x + 16f, rowY - 4f, w - 32f, 34f),
+                            Color.FromArgb(255, 28, 65, 92));
+                    g.DrawText((selected ? "> " : "  ") + items[i], "Arial", 14f,
+                        new PointF(x + 24f, rowY), selected
+                            ? Color.FromArgb(255, 255, 255, 255)
+                            : Color.FromArgb(255, 190, 210, 224));
+                    rowY += 36f;
+                }
+
+                g.DrawText("UP/DOWN Navigate   ENTER Select   ESC Close", "Arial", 11f,
+                    new PointF(x + 24f, y + h - 30f), Color.FromArgb(255, 120, 150, 170));
+
+                if (_keyCapture)
+                {
+                    g.DrawRectangle(new RectangleF(x + 18f, y + h - 76f, w - 36f, 38f),
+                        Color.FromArgb(255, 0, 0, 0));
+                    g.DrawText("Press a key for " + (_captureCommand ?? "command"), "Arial", 14f,
+                        new PointF(x + 28f, y + h - 66f), Color.FromArgb(255, 255, 210, 60));
+                }
+            }
+            catch (Exception ex)
+            {
+                Game.LogTrivial("[DELIB_K9] Menu render failed: " + ex);
+            }
+        }
+    }
+}

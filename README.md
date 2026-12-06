@@ -1,8 +1,17 @@
 # DELIB_K9
 
-A new LSPDFR/RAGE Plugin Hook mod for a controllable K9 partner.
+A LSPDFR/RAGE Plugin Hook mod for a controllable K9 partner.
 
-This is the initial project scaffold. Partner equipment and behavior will be expanded in later updates.
+## v0.1 features
+
+- Equip one German Shepherd bite partner or Labrador drug partner per shift
+- Equip, follow, stay, remove, and release through the End-key menu
+- Target a ped with the crosshair and Enter
+- Target a vehicle with the crosshair and Enter for drug search
+- Bite suspects are kept under K9 control until LSPDFR or Policing Redefined reports a cuff/arrest
+- Drug indications support sit, bark, or notification-only behavior
+- Custom hotkeys can be assigned inside the Keybind Settings menu
+- Partner is removed when going off duty
 
 ## Requirements
 
