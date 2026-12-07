@@ -1,18 +1,28 @@
 using System;
-using System.Collections;
+using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 using LSPD_First_Response.Mod.API;
 using Rage;
 
 namespace DELIB_K9
 {
+    /// <summary>
+    /// Policing Redefined (1.0.0.5) access. Every PR call sits in a NoInlining method that is only
+    /// reached when PR is loaded, so the plugin still runs (and fails gracefully) without PR.
+    /// </summary>
     internal static class PRBridge
     {
         private static bool? _loaded;
         private static int _lastCheckTick;
         private const int RecheckMs = 5000;
+
+        private static readonly Regex DrugWords = new Regex(
+            @"\b(drugs?|narcotics?|cannabis|marijuana|weed|joints?|blunts?|cocaine|coke|crack|meth|methamphetamine|heroin|fentanyl|" +
+            @"oxy\w*|pills?|xanax|mdma|ecstasy|lsd|acid tabs?|mushrooms?|psilocybin|pcp|codeine|morphine|hydrocodone|adderall|" +
+            @"opioids?|baggies?|syringes?|needles?|crystal|kush|edibles?|vyvanse|ritalin|concerta|mescaline)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         internal static bool IsLoaded()
         {
@@ -21,155 +31,118 @@ namespace DELIB_K9
             _lastCheckTick = Environment.TickCount;
             try
             {
-                var plugin = Functions.GetAllUserPlugins()
-                    .FirstOrDefault(a => a != null && string.Equals(a.GetName().Name, "PolicingRedefined", StringComparison.OrdinalIgnoreCase));
-                _loaded = plugin != null;
-                Game.LogTrivial("[DELIB_K9] Policing Redefined detected: " + _loaded.Value);
+                _loaded = Functions.GetAllUserPlugins().Any(a => a != null &&
+                    string.Equals(a.GetName().Name, "PolicingRedefined", StringComparison.OrdinalIgnoreCase));
             }
             catch
             {
                 _loaded = false;
             }
+            Game.LogTrivial("[DELIB_K9] Policing Redefined detected: " + _loaded.Value);
             return _loaded.Value;
         }
 
         internal static bool IsPedArrested(Ped ped)
         {
-            if (!IsLoaded() || !ped.Exists()) return false;
-            try { return IsPedArrestedInternal(ped); }
+            if (!IsLoaded() || ped == null || !ped.Exists()) return false;
+            try { return PrIsPedArrested(ped); }
             catch (Exception ex) { Log("IsPedArrested", ex); return false; }
         }
 
-        internal static bool IsPedHigh(Ped ped)
+        internal static bool IsBackupPed(Ped ped)
         {
-            if (!IsLoaded() || !ped.Exists()) return false;
+            if (!IsLoaded() || ped == null || !ped.Exists()) return false;
+            try { return PrIsBackupPed(ped); }
+            catch { return false; }
+        }
+
+        /// <summary>True if PR's generated pat-down items include drugs (or weapons when enabled).</summary>
+        internal static bool PedHasSniffableItems(Ped ped, bool includeWeapons, out string found)
+        {
+            found = null;
+            if (ped == null || !ped.Exists()) return false;
+            if (IsLoaded())
+            {
+                try { return PrPedHasSniffable(ped, includeWeapons, out found); }
+                catch (Exception ex) { Log("PedSearchItems", ex); }
+            }
+            // Without PR, fall back to LSPDFR's own contraband flag.
             try
             {
-                object result = InvokeStatic("PolicingRedefined.API.PedAPI", "IsPedHigh", ped);
-                if (result is bool) return (bool)result;
-
-                result = InvokeStatic("PolicingRedefined.API.PedAPI", "IsPedHighOnDrugs", ped);
-                if (result is bool) return (bool)result;
-
-                result = InvokeStatic("PolicingRedefined.API.PedAPI", "GetDrugsPedIsOn", ped);
-                if (result is bool) return (bool)result;
-                if (result != null)
-                {
-                    IEnumerable items = result as System.Collections.IEnumerable;
-                    if (items != null)
-                    {
-                        foreach (object item in items) return item != null;
-                    }
-                    return !IsZeroOrFalse(result);
-                }
-                return false;
+                if (Functions.IsPedCarryingContraband(ped)) { found = "LSPDFR contraband"; return true; }
             }
-            catch (Exception ex) { Log("IsPedHigh", ex); return false; }
-        }
-
-        internal static bool PedHasDrugSearchItems(Ped ped)
-        {
-            if (!IsLoaded() || !ped.Exists()) return false;
-            try
-            {
-                object result = InvokeStatic("PolicingRedefined.API.SearchItemsAPI", "GetDrugsFromPedData", ped);
-                if (HasDetectedItems(result)) return true;
-                result = InvokeStatic("PolicingRedefined.API.SearchItemsAPI", "GetPedSearchItems", ped);
-                return HasDrugItem(result);
-            }
-            catch (Exception ex) { Log("PedDrugSearch", ex); return false; }
-        }
-
-        internal static bool VehicleHasDrugSearchItems(Vehicle vehicle)
-        {
-            if (!IsLoaded() || !vehicle.Exists()) return false;
-            try
-            {
-                object result = InvokeStatic("PolicingRedefined.API.SearchItemsAPI", "GetVehicleSearchItems", vehicle);
-                return HasDrugItem(result);
-            }
-            catch (Exception ex) { Log("VehicleDrugSearch", ex); return false; }
-        }
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static bool IsPedArrestedInternal(Ped ped)
-        {
-            return PolicingRedefined.API.PedAPI.IsPedArrested(ped);
-        }
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static object InvokeStatic(string typeName, string methodName, params object[] arguments)
-        {
-            Assembly assembly = AppDomain.CurrentDomain.GetAssemblies()
-                .FirstOrDefault(a => a.GetName().Name.Equals("PolicingRedefined", StringComparison.OrdinalIgnoreCase));
-            if (assembly == null) return null;
-            Type type = assembly.GetType(typeName, false);
-            if (type == null) return null;
-
-            foreach (MethodInfo method in type.GetMethods(BindingFlags.Public | BindingFlags.Static))
-            {
-                if (!method.Name.Equals(methodName, StringComparison.OrdinalIgnoreCase)) continue;
-                ParameterInfo[] parameters = method.GetParameters();
-                if (parameters.Length != arguments.Length) continue;
-                try { return method.Invoke(null, arguments); }
-                catch { }
-            }
-            return null;
-        }
-
-        private static bool HasDetectedItems(object result)
-        {
-            if (result == null) return false;
-            if (result is bool) return (bool)result;
-            if (result is System.Collections.IEnumerable)
-            {
-                foreach (object item in (System.Collections.IEnumerable)result)
-                    if (item != null) return true;
-            }
-            return !IsZeroOrFalse(result);
-        }
-
-        private static bool HasDrugItem(object result)
-        {
-            if (result == null) return false;
-            if (result is bool) return (bool)result;
-            var enumerable = result as System.Collections.IEnumerable;
-            if (enumerable == null) return !IsZeroOrFalse(result);
-
-            foreach (object item in enumerable)
-            {
-                if (item == null) continue;
-                string typeName = item.GetType().Name;
-                if (typeName.IndexOf("Drug", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    typeName.IndexOf("Cannabis", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    typeName.IndexOf("Cocaine", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    typeName.IndexOf("Meth", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    typeName.IndexOf("Heroin", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    typeName.IndexOf("Pill", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    typeName.IndexOf("Oxy", StringComparison.OrdinalIgnoreCase) >= 0)
-                    return true;
-
-                string text = item.ToString();
-                if (text != null && (text.IndexOf("drug", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    text.IndexOf("cannabis", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    text.IndexOf("cocaine", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    text.IndexOf("meth", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    text.IndexOf("heroin", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    text.IndexOf("pill", StringComparison.OrdinalIgnoreCase) >= 0))
-                    return true;
-            }
+            catch { }
             return false;
         }
 
-        private static bool IsZeroOrFalse(object value)
+        /// <summary>Vehicle contents plus everyone sitting in it.</summary>
+        internal static bool VehicleHasSniffableItems(Vehicle vehicle, bool includeWeapons, out string found)
         {
-            if (value is int) return (int)value == 0;
-            if (value is uint) return (uint)value == 0;
-            if (value is long) return (long)value == 0;
-            if (value is short) return (short)value == 0;
-            if (value is byte) return (byte)value == 0;
-            if (value is float) return (float)value == 0;
-            if (value is double) return (double)value == 0;
+            found = null;
+            if (vehicle == null || !vehicle.Exists()) return false;
+            if (IsLoaded())
+            {
+                try { if (PrVehicleHasSniffable(vehicle, includeWeapons, out found)) return true; }
+                catch (Exception ex) { Log("VehicleSearchItems", ex); }
+            }
+            try
+            {
+                foreach (Ped occupant in vehicle.Occupants)
+                {
+                    if (occupant == null || !occupant.Exists()) continue;
+                    if (PedHasSniffableItems(occupant, includeWeapons, out found))
+                    {
+                        found = "occupant: " + found;
+                        return true;
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        internal static bool IsDrugText(string text)
+        {
+            return !string.IsNullOrEmpty(text) && DrugWords.IsMatch(text);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool PrIsPedArrested(Ped ped) { return PolicingRedefined.API.PedAPI.IsPedArrested(ped); }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool PrIsBackupPed(Ped ped) { return PolicingRedefined.API.PedAPI.IsPedBackupPed(ped); }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool PrPedHasSniffable(Ped ped, bool includeWeapons, out string found)
+        {
+            return Match(PolicingRedefined.API.SearchItemsAPI.GetPedSearchItems(ped), includeWeapons, out found);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool PrVehicleHasSniffable(Vehicle vehicle, bool includeWeapons, out string found)
+        {
+            return Match(PolicingRedefined.API.SearchItemsAPI.GetVehicleSearchItems(vehicle), includeWeapons, out found);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool Match(List<PolicingRedefined.Interaction.Assets.SearchItem> items, bool includeWeapons, out string found)
+        {
+            found = null;
+            if (items == null) return false;
+            foreach (var item in items)
+            {
+                if (item == null) continue;
+                if (includeWeapons && item is PolicingRedefined.Interaction.Assets.WeaponItem)
+                {
+                    found = item.Value;
+                    return true;
+                }
+                if (IsDrugText(item.Value))
+                {
+                    found = item.Value;
+                    return true;
+                }
+            }
             return false;
         }
 

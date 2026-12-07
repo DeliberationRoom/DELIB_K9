@@ -30,7 +30,9 @@ namespace DELIB_K9
             if (_open) { Close(); return; }
             _open = true;
             _selected = 0;
-            if (_fiber != null) _fiber.Abort();
+            // Swallow the keys that may still be held from opening the menu.
+            _wasUp = _wasDown = _wasEnter = _wasEscape = _wasBack = true;
+            Fibers.SafeAbort(ref _fiber);
             _fiber = GameFiber.StartNew(UpdateLoop, "DELIB_K9 menu");
         }
 
@@ -39,7 +41,15 @@ namespace DELIB_K9
             _open = false;
             _keyCapture = false;
             _keybindMode = false;
-            if (_fiber != null) { _fiber.Abort(); _fiber = null; }
+            Fibers.SafeAbort(ref _fiber);
+        }
+
+        /// <summary>Close from inside the menu fiber: just end the loop (aborting ourselves would kill the caller).</summary>
+        private static void CloseFromMenu()
+        {
+            _open = false;
+            _keyCapture = false;
+            _keybindMode = false;
         }
 
         internal static void Initialize()
@@ -92,7 +102,7 @@ namespace DELIB_K9
                             _keybindMode = false;
                             _selected = 0;
                         }
-                        else Close();
+                        else CloseFromMenu();
                     }
 
                     _wasUp = up;
@@ -162,15 +172,15 @@ namespace DELIB_K9
                 }
                 return;
             }
-            if (item.StartsWith("Equip Bite")) { K9Partner.Equip(DogType.Bite); Close(); return; }
-            if (item.StartsWith("Equip Drug")) { K9Partner.Equip(DogType.Drug); Close(); return; }
-            if (item == "Follow") { K9Partner.DELIB_K9_Follow(); Close(); return; }
-            if (item == "Stay") { K9Partner.DELIB_K9_Stay(); Close(); return; }
-            if (item == "Target Ped and Bite") { Close(); K9Targeting.BeginPedTarget(false); return; }
-            if (item == "Target Ped to Search") { Close(); K9Targeting.BeginPedTarget(true); return; }
-            if (item == "Target Vehicle to Search") { Close(); K9Targeting.BeginVehicleTarget(); return; }
-            if (item == "Release Bite") { K9Partner.DELIB_K9_Release(); Close(); return; }
-            if (item == "Remove K9") { K9Partner.DELIB_K9_Remove(); Close(); return; }
+            if (item.StartsWith("Equip Bite")) { K9Partner.Equip(DogType.Bite); CloseFromMenu(); return; }
+            if (item.StartsWith("Equip Drug")) { K9Partner.Equip(DogType.Drug); CloseFromMenu(); return; }
+            if (item == "Follow") { K9Partner.DELIB_K9_Follow(); CloseFromMenu(); return; }
+            if (item == "Stay") { K9Partner.DELIB_K9_Stay(); CloseFromMenu(); return; }
+            if (item == "Target Ped and Bite") { CloseFromMenu(); K9Targeting.BeginPedTarget(false); return; }
+            if (item == "Target Ped to Search") { CloseFromMenu(); K9Targeting.BeginPedTarget(true); return; }
+            if (item == "Target Vehicle to Search") { CloseFromMenu(); K9Targeting.BeginVehicleTarget(); return; }
+            if (item == "Release Bite") { K9Partner.DELIB_K9_Release(); CloseFromMenu(); return; }
+            if (item == "Remove K9") { K9Partner.DELIB_K9_Remove(); CloseFromMenu(); return; }
             if (item.StartsWith("Drug Indicator"))
             {
                 if (Config.DrugIndicator.Equals("Sit", StringComparison.OrdinalIgnoreCase)) Config.SaveIndicator("Bark");
@@ -184,17 +194,16 @@ namespace DELIB_K9
                 _selected = 0;
                 return;
             }
-            if (item == "Close") Close();
+            if (item == "Close") CloseFromMenu();
         }
 
         private static Keys CaptureKey()
         {
+            // Only letters, numbers (top row / numpad digits) and F13-F24 can be bound.
             for (int i = 8; i <= 254; i++)
             {
                 Keys key = (Keys)i;
-                if (key == Keys.Escape || key == Keys.Enter || key == Keys.Up || key == Keys.Down ||
-                    key == Keys.Left || key == Keys.Right || key == Keys.Back || key == Keys.End)
-                    continue;
+                if (!Config.IsAllowedKey(key) || key == Keys.None) continue;
                 if (Game.IsKeyDownRightNow(key)) return key;
             }
             return Keys.None;
@@ -264,7 +273,7 @@ namespace DELIB_K9
                 {
                     g.DrawRectangle(new RectangleF(x + 18f, y + h - 76f, w - 36f, 38f),
                         Color.FromArgb(255, 0, 0, 0));
-                    g.DrawText("Press a key for " + (_captureCommand ?? "command"), "Arial", 14f,
+                    g.DrawText("Press a letter, number or F13-F24 for " + (_captureCommand ?? "command"), "Arial", 14f,
                         new PointF(x + 28f, y + h - 66f), Color.FromArgb(255, 255, 210, 60));
                 }
             }

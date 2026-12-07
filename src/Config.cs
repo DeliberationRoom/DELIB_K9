@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Windows.Forms;
 using Rage;
 
@@ -8,7 +9,10 @@ namespace DELIB_K9
     {
         private const string IniPath = @"plugins\LSPDFR\DELIB_K9.ini";
 
-        internal static Keys MenuKey = Keys.End;
+        // Hanson's keybind rule: letters, numbers (top row or numpad digits) or F13-F24 only.
+        internal const Keys DefaultMenuKey = Keys.F16;
+
+        internal static Keys MenuKey = DefaultMenuKey;
         internal static Keys FollowKey = Keys.None;
         internal static Keys StayKey = Keys.None;
         internal static Keys TargetPedKey = Keys.None;
@@ -18,6 +22,13 @@ namespace DELIB_K9
         internal static Keys RemoveKey = Keys.None;
         internal static string DrugIndicator = "Sit";
 
+        // [Sniff]
+        internal static int FalseAlertPercent = 3;
+        internal static bool DetectWeapons = true;
+        internal static bool AllowBiteDog = true;
+        internal static float MaxDogDistance = 30f;
+        internal static int AlertSitSeconds = 6;
+
         internal static void Load()
         {
             try
@@ -25,14 +36,14 @@ namespace DELIB_K9
                 var ini = new InitializationFile(IniPath);
                 if (!ini.Exists()) ini.Create();
 
-                MenuKey = ReadKey(ini, "General", "MenuKey", Keys.End);
-                FollowKey = ReadKey(ini, "Keybinds", "Follow", Keys.None);
-                StayKey = ReadKey(ini, "Keybinds", "Stay", Keys.None);
-                TargetPedKey = ReadKey(ini, "Keybinds", "TargetPed", Keys.None);
-                TargetVehicleKey = ReadKey(ini, "Keybinds", "TargetVehicle", Keys.None);
-                BiteKey = ReadKey(ini, "Keybinds", "Bite", Keys.None);
-                ReleaseKey = ReadKey(ini, "Keybinds", "Release", Keys.None);
-                RemoveKey = ReadKey(ini, "Keybinds", "Remove", Keys.None);
+                MenuKey = ReadKey(ini, "General", "MenuKey", DefaultMenuKey, DefaultMenuKey);
+                FollowKey = ReadKey(ini, "Keybinds", "Follow", Keys.None, Keys.None);
+                StayKey = ReadKey(ini, "Keybinds", "Stay", Keys.None, Keys.None);
+                TargetPedKey = ReadKey(ini, "Keybinds", "TargetPed", Keys.None, Keys.None);
+                TargetVehicleKey = ReadKey(ini, "Keybinds", "TargetVehicle", Keys.None, Keys.None);
+                BiteKey = ReadKey(ini, "Keybinds", "Bite", Keys.None, Keys.None);
+                ReleaseKey = ReadKey(ini, "Keybinds", "Release", Keys.None, Keys.None);
+                RemoveKey = ReadKey(ini, "Keybinds", "Remove", Keys.None, Keys.None);
 
                 if (!ini.DoesKeyExist("DrugSearch", "Indicator")) ini.Write("DrugSearch", "Indicator", "Sit");
                 string indicator = ini.ReadString("DrugSearch", "Indicator", "Sit");
@@ -41,11 +52,28 @@ namespace DELIB_K9
                     !indicator.Equals("Notification", StringComparison.OrdinalIgnoreCase))
                     indicator = "Sit";
                 DrugIndicator = indicator;
+
+                FalseAlertPercent = (int)ReadNumber(ini, "Sniff", "FalseAlertPercent", 3f, 0f, 50f);
+                DetectWeapons = ReadBool(ini, "Sniff", "DetectWeapons", true);
+                AllowBiteDog = ReadBool(ini, "Sniff", "AllowBiteDog", true);
+                MaxDogDistance = ReadNumber(ini, "Sniff", "MaxDogDistance", 30f, 5f, 100f);
+                AlertSitSeconds = (int)ReadNumber(ini, "Sniff", "AlertSitSeconds", 6f, 0f, 60f);
             }
             catch (Exception ex)
             {
                 Game.LogTrivial("[DELIB_K9] Failed to read config: " + ex);
             }
+        }
+
+        /// <summary>Letters A-Z, digits 0-9 (top row or numpad) and F13-F24. Keys.None means unbound.</summary>
+        internal static bool IsAllowedKey(Keys key)
+        {
+            if (key == Keys.None) return true;
+            if (key >= Keys.A && key <= Keys.Z) return true;
+            if (key >= Keys.D0 && key <= Keys.D9) return true;
+            if (key >= Keys.NumPad0 && key <= Keys.NumPad9) return true;
+            if (key >= Keys.F13 && key <= Keys.F24) return true;
+            return false;
         }
 
         internal static void SaveKey(string command, Keys key)
@@ -75,13 +103,38 @@ namespace DELIB_K9
             }
         }
 
-        private static Keys ReadKey(InitializationFile ini, string section, string key, Keys fallback)
+        private static Keys ReadKey(InitializationFile ini, string section, string key, Keys fallback, Keys ruleFallback)
         {
             if (!ini.DoesKeyExist(section, key)) ini.Write(section, key, fallback == Keys.None ? "None" : fallback.ToString());
             string value = ini.ReadString(section, key, fallback.ToString());
-            Keys parsed;
             if (string.Equals(value, "None", StringComparison.OrdinalIgnoreCase)) return Keys.None;
-            return Enum.TryParse(value, true, out parsed) ? parsed : fallback;
+            Keys parsed;
+            if (!Enum.TryParse(value, true, out parsed)) return fallback;
+            if (!IsAllowedKey(parsed))
+            {
+                // Rebind keys that break the letters/numbers/F13-F24 rule, and say so in the log.
+                ini.Write(section, key, ruleFallback == Keys.None ? "None" : ruleFallback.ToString());
+                Game.LogTrivial("[DELIB_K9] " + section + "/" + key + "=" + parsed +
+                    " is not a letter, number or F13-F24 key; changed to " + ruleFallback + ".");
+                return ruleFallback;
+            }
+            return parsed;
+        }
+
+        private static float ReadNumber(InitializationFile ini, string section, string key, float fallback, float min, float max)
+        {
+            if (!ini.DoesKeyExist(section, key)) ini.Write(section, key, fallback.ToString(CultureInfo.InvariantCulture));
+            float value;
+            if (!float.TryParse(ini.ReadString(section, key, fallback.ToString(CultureInfo.InvariantCulture)),
+                NumberStyles.Float, CultureInfo.InvariantCulture, out value)) value = fallback;
+            return Math.Max(min, Math.Min(max, value));
+        }
+
+        private static bool ReadBool(InitializationFile ini, string section, string key, bool fallback)
+        {
+            if (!ini.DoesKeyExist(section, key)) ini.Write(section, key, fallback ? "true" : "false");
+            bool value;
+            return bool.TryParse(ini.ReadString(section, key, fallback ? "true" : "false"), out value) ? value : fallback;
         }
     }
 }

@@ -45,14 +45,14 @@ namespace DELIB_K9
 
         private static void Start()
         {
-            if (_fiber != null) _fiber.Abort();
+            Fibers.SafeAbort(ref _fiber);
             _fiber = GameFiber.StartNew(UpdateLoop, "DELIB_K9 targeting");
         }
 
         internal static void Cancel()
         {
             _kind = TargetKind.None;
-            if (_fiber != null) { _fiber.Abort(); _fiber = null; }
+            Fibers.SafeAbort(ref _fiber);
         }
 
         private static void UpdateLoop()
@@ -71,7 +71,9 @@ namespace DELIB_K9
                 }
                 if (escape && !_escapeWasDown)
                 {
-                    Cancel();
+                    // Inside our own fiber: just stop the loop (Cancel() would abort this fiber).
+                    _kind = TargetKind.None;
+                    _fiber = null;
                     break;
                 }
                 _enterWasDown = enter;

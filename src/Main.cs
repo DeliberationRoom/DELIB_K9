@@ -1,5 +1,7 @@
 using System;
 using Rage;
+using Rage.Attributes;
+using Rage.Native;
 using LSPD_First_Response.Mod.API;
 using System.Windows.Forms;
 
@@ -17,18 +19,25 @@ namespace DELIB_K9
             Functions.OnOnDutyStateChanged += OnOnDutyStateChanged;
             _running = true;
             _updateFiber = GameFiber.StartNew(UpdateLoop, "DELIB_K9 main");
-            Game.LogTrivial("[DELIB_K9] v" + typeof(Main).Assembly.GetName().Version + " loaded.");
+            Game.LogTrivial("[DELIB_K9] v" + typeof(Main).Assembly.GetName().Version + " loaded. Menu key: " + Config.MenuKey +
+                " (console: DELIB_K9_Menu).");
         }
 
         public override void Finally()
         {
             _running = false;
-            Functions.OnOnDutyStateChanged -= OnOnDutyStateChanged;
-            K9Targeting.Cancel();
-            K9Menu.Cleanup();
-            K9Partner.Remove();
-            if (_updateFiber != null) { _updateFiber.Abort(); _updateFiber = null; }
+            try { Functions.OnOnDutyStateChanged -= OnOnDutyStateChanged; } catch { }
+            try { K9Targeting.Cancel(); } catch { }
+            try { K9Menu.Cleanup(); } catch { }
+            try { K9Partner.Remove(); } catch { }
+            Fibers.SafeAbort(ref _updateFiber);
             Game.LogTrivial("[DELIB_K9] unloaded.");
+        }
+
+        [ConsoleCommand("Opens or closes the DELIB_K9 menu.")]
+        public static void DELIB_K9_Menu()
+        {
+            K9Menu.Toggle();
         }
 
         private static void OnOnDutyStateChanged(bool onDuty)
@@ -40,9 +49,32 @@ namespace DELIB_K9
             }
         }
 
+        /// <summary>Don't react to hotkeys while the console, pause menu, a cutscene or the phone is up.</summary>
+        internal static bool IsInputBlocked()
+        {
+            try
+            {
+                if (Game.Console.IsOpen || Game.IsPaused) return true;
+                if (NativeFunction.Natives.IS_PAUSE_MENU_ACTIVE<bool>()) return true;
+                if (NativeFunction.Natives.IS_CUTSCENE_PLAYING<bool>()) return true;
+                Ped player = Game.LocalPlayer.Character;
+                if (player != null && player.Exists() && NativeFunction.Natives.IS_PED_RUNNING_MOBILE_PHONE_TASK<bool>(player)) return true;
+            }
+            catch { }
+            return false;
+        }
+
+        private static bool Pressed(Keys key, ref bool wasDown)
+        {
+            bool down = key != Keys.None && Game.IsKeyDownRightNow(key);
+            bool pressed = down && !wasDown;
+            wasDown = key == Keys.None || down;
+            return pressed;
+        }
+
         private static void UpdateLoop()
         {
-            bool endWasDown = true;
+            bool menuWasDown = true;
             bool followWasDown = true;
             bool stayWasDown = true;
             bool targetPedWasDown = true;
@@ -50,59 +82,43 @@ namespace DELIB_K9
             bool biteWasDown = true;
             bool releaseWasDown = true;
             bool removeWasDown = true;
+            uint lastPrWarning = 0;
 
             while (_running)
             {
+                if (IsInputBlocked())
+                {
+                    GameFiber.Sleep(100);
+                    continue;
+                }
+
                 if (PRBridge.IsLoaded())
                 {
-                    if (Game.IsKeyDownRightNow(Config.MenuKey) && !endWasDown)
+                    if (Pressed(Config.MenuKey, ref menuWasDown))
                     {
                         if (K9Targeting.Active) K9Targeting.Cancel();
                         else K9Menu.Toggle();
                     }
-                    endWasDown = Game.IsKeyDownRightNow(Config.MenuKey);
 
-                    if (Config.FollowKey != Keys.None && Game.IsKeyDownRightNow(Config.FollowKey) && !followWasDown)
-                        K9Partner.DELIB_K9_Follow();
-                    followWasDown = Config.FollowKey == Keys.None || Game.IsKeyDownRightNow(Config.FollowKey);
+                    if (Pressed(Config.FollowKey, ref followWasDown)) K9Partner.DELIB_K9_Follow();
+                    if (Pressed(Config.StayKey, ref stayWasDown)) K9Partner.DELIB_K9_Stay();
 
-                    if (Config.StayKey != Keys.None && Game.IsKeyDownRightNow(Config.StayKey) && !stayWasDown)
-                        K9Partner.DELIB_K9_Stay();
-                    stayWasDown = Config.StayKey == Keys.None || Game.IsKeyDownRightNow(Config.StayKey);
+                    if (Pressed(Config.TargetPedKey, ref targetPedWasDown) && K9Partner.IsEquipped)
+                        K9Targeting.BeginPedTarget(K9Partner.Type == DogType.Drug);
 
-                    if (Config.TargetPedKey != Keys.None && Game.IsKeyDownRightNow(Config.TargetPedKey) && !targetPedWasDown)
-                    {
-                        if (K9Partner.IsEquipped)
-                            K9Targeting.BeginPedTarget(K9Partner.Type == DogType.Drug);
-                    }
-                    targetPedWasDown = Config.TargetPedKey == Keys.None || Game.IsKeyDownRightNow(Config.TargetPedKey);
+                    if (Pressed(Config.TargetVehicleKey, ref targetVehicleWasDown) && K9Partner.IsEquipped && K9Partner.Type == DogType.Drug)
+                        K9Targeting.BeginVehicleTarget();
 
-                    if (Config.TargetVehicleKey != Keys.None && Game.IsKeyDownRightNow(Config.TargetVehicleKey) && !targetVehicleWasDown)
-                    {
-                        if (K9Partner.IsEquipped && K9Partner.Type == DogType.Drug)
-                            K9Targeting.BeginVehicleTarget();
-                    }
-                    targetVehicleWasDown = Config.TargetVehicleKey == Keys.None || Game.IsKeyDownRightNow(Config.TargetVehicleKey);
+                    if (Pressed(Config.BiteKey, ref biteWasDown) && K9Partner.IsEquipped && K9Partner.Type == DogType.Bite)
+                        K9Targeting.BeginPedTarget(false);
 
-                    if (Config.BiteKey != Keys.None && Game.IsKeyDownRightNow(Config.BiteKey) && !biteWasDown)
-                    {
-                        if (K9Partner.IsEquipped && K9Partner.Type == DogType.Bite)
-                            K9Targeting.BeginPedTarget(false);
-                    }
-                    biteWasDown = Config.BiteKey == Keys.None || Game.IsKeyDownRightNow(Config.BiteKey);
-
-                    if (Config.ReleaseKey != Keys.None && Game.IsKeyDownRightNow(Config.ReleaseKey) && !releaseWasDown)
-                        K9Partner.DELIB_K9_Release();
-                    releaseWasDown = Config.ReleaseKey == Keys.None || Game.IsKeyDownRightNow(Config.ReleaseKey);
-
-                    if (Config.RemoveKey != Keys.None && Game.IsKeyDownRightNow(Config.RemoveKey) && !removeWasDown)
-                        K9Partner.DELIB_K9_Remove();
-                    removeWasDown = Config.RemoveKey == Keys.None || Game.IsKeyDownRightNow(Config.RemoveKey);
+                    if (Pressed(Config.ReleaseKey, ref releaseWasDown)) K9Partner.DELIB_K9_Release();
+                    if (Pressed(Config.RemoveKey, ref removeWasDown)) K9Partner.DELIB_K9_Remove();
                 }
-                else
+                else if (Game.GameTime - lastPrWarning > 15000)
                 {
-                    if (Game.GameTime % 15000 < 50)
-                        Game.DisplayNotification("~r~DELIB_K9~w~ requires ~b~Policing Redefined~w~.");
+                    lastPrWarning = Game.GameTime;
+                    Game.DisplayNotification("~r~DELIB_K9~w~ requires ~b~Policing Redefined~w~.");
                 }
                 GameFiber.Sleep(25);
             }
