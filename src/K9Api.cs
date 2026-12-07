@@ -12,10 +12,18 @@ namespace DELIB_K9
         /// <summary>Bump when the method shapes below change.</summary>
         public const int Version = 3;
 
+        /// <summary>
+        /// True when a K9 is spawned and alive. Uses the render-safe cached flag (no native ped reads).
+        /// </summary>
+        public static bool IsEquipped()
+        {
+            return K9Partner.IsEquippedCached;
+        }
+
         /// <summary>True when Hanson's K9 is spawned and alive.</summary>
         public static bool IsPartnerDeployed()
         {
-            return K9Partner.IsEquipped;
+            return IsEquipped();
         }
 
         /// <summary>True when the Labrador drug K9 is deployed. Sniff is drug-dog only.</summary>
