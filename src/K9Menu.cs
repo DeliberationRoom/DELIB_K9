@@ -80,13 +80,18 @@ namespace DELIB_K9
                     bool escape = Game.IsKeyDownRightNow(Keys.Escape);
                     bool back = Game.IsKeyDownRightNow(Keys.Back);
                     List<string> items = Items();
+                    if (_selected >= items.Count) _selected = 0;
 
                     if (up && !_wasUp) _selected = (_selected - 1 + items.Count) % items.Count;
                     if (down && !_wasDown) _selected = (_selected + 1) % items.Count;
                     if (enter && !_wasEnter) Activate(items[_selected]);
                     if ((escape && !_wasEscape) || (back && !_wasBack))
                     {
-                        if (_keybindMode && !_keyCapture) _keybindMode = false;
+                        if (_keybindMode && !_keyCapture)
+                        {
+                            _keybindMode = false;
+                            _selected = 0;
+                        }
                         else Close();
                     }
 

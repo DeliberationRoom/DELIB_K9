@@ -59,6 +59,9 @@ namespace DELIB_K9
         {
             while (_kind != TargetKind.None)
             {
+                Game.DisplayHelp("DELIB K9 targeting: aim at the "
+                    + (_kind == TargetKind.Vehicle ? "vehicle" : "ped")
+                    + " and press ~b~ENTER~w~ to confirm or ~b~ESC~w~ to cancel.");
                 bool enter = Game.IsKeyDownRightNow(Keys.Enter);
                 bool escape = Game.IsKeyDownRightNow(Keys.Escape);
                 if (enter && !_enterWasDown)

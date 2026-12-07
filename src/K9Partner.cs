@@ -28,6 +28,9 @@ namespace DELIB_K9
         private static PartnerMode _mode = PartnerMode.Following;
         private static DogType _dogType;
         private static Vector3 _stayPosition;
+        private static bool _followTaskActive;
+        private static Vector3 _lastPartnerPosition;
+        private static int _stuckTicks;
 
         internal static bool IsEquipped
         {
@@ -64,6 +67,7 @@ namespace DELIB_K9
             if (!IsEquipped) { Game.Console.Print("DELIB_K9: no partner equipped."); return; }
             _biteTarget = null;
             _mode = PartnerMode.Following;
+            ResetFollowState();
             if (_partner.Tasks != null) _partner.Tasks.ClearImmediately();
             Game.DisplayNotification("~b~DELIB K9~w~: Following.");
         }
@@ -74,6 +78,7 @@ namespace DELIB_K9
             if (!IsEquipped) { Game.Console.Print("DELIB_K9: no partner equipped."); return; }
             _biteTarget = null;
             _mode = PartnerMode.Staying;
+            ResetFollowState();
             _stayPosition = _partner.Position;
             if (_partner.Tasks != null) _partner.Tasks.ClearImmediately();
             try { NativeFunction.Natives.TASK_STAND_STILL(_partner, -1); } catch { }
@@ -87,6 +92,7 @@ namespace DELIB_K9
             _biteTarget = null;
             if (_partner.Tasks != null) _partner.Tasks.ClearImmediately();
             _mode = PartnerMode.Following;
+            ResetFollowState();
             Game.DisplayNotification("~b~DELIB K9~w~ released. The suspect may move away.");
         }
 
@@ -123,6 +129,8 @@ namespace DELIB_K9
             _dogType = type;
             _mode = PartnerMode.Following;
             _biteTarget = null;
+            ResetFollowState();
+            _lastPartnerPosition = _partner.Position;
             _partner.BlockPermanentEvents = true;
             _partner.Health = _partner.MaxHealth;
             _blip = _partner.AttachBlip();
@@ -145,6 +153,7 @@ namespace DELIB_K9
             if (_partner != null && _partner.Exists()) _partner.Delete();
             _partner = null;
             _mode = PartnerMode.Following;
+            ResetFollowState();
         }
 
         internal static void StartTargetedSearch(Ped ped)
@@ -158,6 +167,7 @@ namespace DELIB_K9
             if (ped == null || !ped.Exists()) return;
 
             _mode = PartnerMode.Following;
+            ResetFollowState();
             if (_partner.Tasks != null) _partner.Tasks.ClearImmediately();
             try { NativeFunction.Natives.TASK_GO_TO_ENTITY(_partner, ped, -1, 2f, 1f, 1073741824, 0); } catch { }
 
@@ -181,6 +191,7 @@ namespace DELIB_K9
             if (vehicle == null || !vehicle.Exists()) return;
 
             _mode = PartnerMode.Following;
+            ResetFollowState();
             if (_partner.Tasks != null) _partner.Tasks.ClearImmediately();
             try { NativeFunction.Natives.TASK_GO_TO_ENTITY(_partner, vehicle, -1, 2f, 1f, 1073741824, 0); } catch { }
 
@@ -214,6 +225,7 @@ namespace DELIB_K9
 
             _biteTarget = target;
             _mode = PartnerMode.Following;
+            ResetFollowState();
             try
             {
                 NativeFunction.Natives.TASK_COMBAT_PED(_partner, target, 0, 16);
@@ -259,6 +271,12 @@ namespace DELIB_K9
                     continue;
                 }
 
+                if (_partner.IsDead)
+                {
+                    HandlePartnerDeath();
+                    break;
+                }
+
                 if (_biteTarget != null && _biteTarget.Exists())
                 {
                     bool cuffed = Functions.IsPedArrested(_biteTarget) ||
@@ -269,6 +287,7 @@ namespace DELIB_K9
                         _biteTarget = null;
                         if (_partner.Tasks != null) _partner.Tasks.ClearImmediately();
                         _mode = PartnerMode.Following;
+                        ResetFollowState();
                         Game.DisplayNotification("~g~DELIB K9~w~: suspect secured. Partner released.");
                     }
                     else
@@ -278,15 +297,80 @@ namespace DELIB_K9
                 }
                 else if (_mode == PartnerMode.Following)
                 {
-                    float distance = _partner.DistanceTo(player);
-                    if (distance > 3.5f)
-                    {
-                        try { NativeFunction.Natives.TASK_GO_TO_ENTITY(_partner, player, -1, 2f, 2f, 1073741824, 0); } catch { }
-                    }
+                    UpdateFollow(player);
                 }
 
                 GameFiber.Sleep(500);
             }
+        }
+
+        private static void HandlePartnerDeath()
+        {
+            _biteTarget = null;
+            ResetFollowState();
+            if (_blip != null && _blip.Exists()) _blip.Delete();
+            _blip = null;
+            if (_partner != null && _partner.Exists()) _partner.Dismiss();
+            _partner = null;
+            _fiber = null;
+            _mode = PartnerMode.Following;
+            Game.DisplayNotification("~r~DELIB_K9~w~: your K9 partner is down. You can equip a new partner.");
+            Game.LogTrivial("[DELIB_K9] Partner died and was cleaned up.");
+        }
+
+        private static void ResetFollowState()
+        {
+            _followTaskActive = false;
+            _stuckTicks = 0;
+        }
+
+        private static void UpdateFollow(Ped player)
+        {
+            float distance = _partner.DistanceTo(player);
+            if (distance <= 3.5f)
+            {
+                // The persistent follow task idles beside the player on its own.
+                _stuckTicks = 0;
+                _lastPartnerPosition = _partner.Position;
+                return;
+            }
+
+            // Stuck detection: far from the player and barely moving between ticks.
+            if (_partner.Position.DistanceTo(_lastPartnerPosition) < 0.3f) _stuckTicks++;
+            else _stuckTicks = 0;
+            _lastPartnerPosition = _partner.Position;
+
+            if (distance > 80f || _stuckTicks >= 12)
+            {
+                TeleportToPlayer(player);
+                return;
+            }
+
+            // Issue the follow task once and let the game AI keep it running.
+            // Re-issue a single time if the dog made no progress for ~3 seconds.
+            if (!_followTaskActive || _stuckTicks == 6)
+            {
+                if (_followTaskActive && _partner.Tasks != null) _partner.Tasks.ClearImmediately();
+                try
+                {
+                    NativeFunction.Natives.TASK_FOLLOW_TO_OFFSET_OF_ENTITY(
+                        _partner, player, 0f, -1.5f, 0f, 3f, -1, 2.5f, true);
+                    _followTaskActive = true;
+                }
+                catch (Exception ex)
+                {
+                    Game.LogTrivial("[DELIB_K9] Follow task failed: " + ex);
+                }
+            }
+        }
+
+        private static void TeleportToPlayer(Ped player)
+        {
+            ResetFollowState();
+            if (_partner.Tasks != null) _partner.Tasks.ClearImmediately();
+            _partner.Position = player.Position + player.ForwardVector * -2f;
+            _partner.Heading = player.Heading;
+            _lastPartnerPosition = _partner.Position;
         }
     }
 }

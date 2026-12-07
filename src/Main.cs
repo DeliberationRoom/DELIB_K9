@@ -57,7 +57,8 @@ namespace DELIB_K9
                 {
                     if (Game.IsKeyDownRightNow(Config.MenuKey) && !endWasDown)
                     {
-                        if (!K9Targeting.Active) K9Menu.Toggle();
+                        if (K9Targeting.Active) K9Targeting.Cancel();
+                        else K9Menu.Toggle();
                     }
                     endWasDown = Game.IsKeyDownRightNow(Config.MenuKey);
 
@@ -84,7 +85,10 @@ namespace DELIB_K9
                     targetVehicleWasDown = Config.TargetVehicleKey == Keys.None || Game.IsKeyDownRightNow(Config.TargetVehicleKey);
 
                     if (Config.BiteKey != Keys.None && Game.IsKeyDownRightNow(Config.BiteKey) && !biteWasDown)
-                        K9Targeting.BeginPedTarget(false);
+                    {
+                        if (K9Partner.IsEquipped && K9Partner.Type == DogType.Bite)
+                            K9Targeting.BeginPedTarget(false);
+                    }
                     biteWasDown = Config.BiteKey == Keys.None || Game.IsKeyDownRightNow(Config.BiteKey);
 
                     if (Config.ReleaseKey != Keys.None && Game.IsKeyDownRightNow(Config.ReleaseKey) && !releaseWasDown)
