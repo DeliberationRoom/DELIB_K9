@@ -10,7 +10,7 @@ namespace DELIB_K9
     public static class K9Api
     {
         /// <summary>Bump when the method shapes below change.</summary>
-        public const int Version = 2;
+        public const int Version = 3;
 
         /// <summary>True when Hanson's K9 is spawned and alive.</summary>
         public static bool IsPartnerDeployed()
@@ -118,6 +118,93 @@ namespace DELIB_K9
         public static bool ToggleStayFollow()
         {
             return K9Partner.ToggleStayFollow();
+        }
+        // ----- v3: self-menu hooks (Interactions Shift+Alt menu). Track/Send/Recall are stubs for now. -----
+
+        /// <summary>Capability bits returned by <see cref="GetCapabilities"/>. A bit is only set once the feature is really built.</summary>
+        public const int CapTrack = 1;
+        public const int CapSend = 2;
+        public const int CapRecall = 4;
+
+        /// <summary>Which of Track / Send / Recall are implemented. 0 until they ship; the Interactions menu greys them out meanwhile.</summary>
+        public static int GetCapabilities()
+        {
+            return 0;
+        }
+
+        /// <summary>STUB. Will send the dog to follow the scent trail to a hidden suspect (target may be null = auto).</summary>
+        public static bool TrackSuspect(Ped target)
+        {
+            Game.DisplayNotification("~b~DELIB K9~w~: Track is coming soon.");
+            return false;
+        }
+
+        /// <summary>STUB. Will send the dog to chase and hold a suspect (target may be null = auto).</summary>
+        public static bool SendToApprehend(Ped target)
+        {
+            Game.DisplayNotification("~b~DELIB K9~w~: Send / Attack is coming soon.");
+            return false;
+        }
+
+        /// <summary>STUB. Will call the dog off a track or attack and bring it back to heel.</summary>
+        public static bool Recall()
+        {
+            Game.DisplayNotification("~b~DELIB K9~w~: Recall is coming soon.");
+            return false;
+        }
+
+        /// <summary>Sniffs the nearest valid target (non-police ped or vehicle) within range metres of the player.</summary>
+        public static bool SniffNearest(float range)
+        {
+            try
+            {
+                Ped player = Game.LocalPlayer.Character;
+                if (player == null || !player.Exists()) return false;
+                if (!K9Partner.IsEquipped)
+                {
+                    Game.DisplayNotification("~y~DELIB_K9~w~: no K9 deployed.");
+                    return false;
+                }
+                if (range < 3f) range = 3f;
+                if (range > 40f) range = 40f;
+
+                Entity best = null;
+                float bestDistance = float.MaxValue;
+                foreach (Entity entity in World.GetEntities(player.Position, range,
+                    GetEntitiesFlags.ConsiderAllPeds | GetEntitiesFlags.ConsiderAllVehicles))
+                {
+                    if (entity == null || !entity.Exists() || entity == player) continue;
+                    if (!CanSniff(entity)) continue;
+                    float d = entity.DistanceTo(player);
+                    if (d < bestDistance) { best = entity; bestDistance = d; }
+                }
+                if (best == null)
+                {
+                    Game.DisplayNotification("~y~DELIB_K9~w~: nothing valid to sniff nearby (or the K9 is too far / busy).");
+                    return false;
+                }
+                Ped ped = best as Ped;
+                if (ped != null) return SniffPed(ped);
+                return SniffVehicle(best as Vehicle);
+            }
+            catch (Exception ex)
+            {
+                Game.LogTrivial("[DELIB_K9] SniffNearest failed: " + ex);
+                return false;
+            }
+        }
+
+        /// <summary>Starts the crosshair target picker (ENTER confirms, ESC cancels) to sniff a ped or a vehicle.</summary>
+        public static bool PickSniffTarget(bool vehicle)
+        {
+            if (!K9Partner.IsEquipped)
+            {
+                Game.DisplayNotification("~y~DELIB_K9~w~: no K9 deployed.");
+                return false;
+            }
+            if (vehicle) K9Targeting.BeginVehicleTarget();
+            else K9Targeting.BeginPedTarget(true);
+            return true;
         }
     }
 }
