@@ -49,6 +49,14 @@ namespace DELIB_K9
             catch (Exception ex) { Log("IsPedArrested", ex); return false; }
         }
 
+        /// <summary>PR's public handoff: marks the ped arrested (no cuffing anim). False if PR is missing or throws.</summary>
+        internal static bool SetPedAsArrested(Ped ped)
+        {
+            if (!IsLoaded() || ped == null || !ped.Exists()) return false;
+            try { PrSetPedAsArrested(ped); return true; }
+            catch (Exception ex) { Log("SetPedAsArrested", ex); return false; }
+        }
+
         internal static bool IsBackupPed(Ped ped)
         {
             if (!IsLoaded() || ped == null || !ped.Exists()) return false;
@@ -108,6 +116,9 @@ namespace DELIB_K9
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool PrIsPedArrested(Ped ped) { return PolicingRedefined.API.PedAPI.IsPedArrested(ped); }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void PrSetPedAsArrested(Ped ped) { PolicingRedefined.API.PedAPI.SetPedAsArrested(ped, false); }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool PrIsBackupPed(Ped ped) { return PolicingRedefined.API.PedAPI.IsPedBackupPed(ped); }

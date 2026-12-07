@@ -135,7 +135,9 @@ namespace DELIB_K9
         /// <summary>Which of Track / Send / Recall are implemented. 0 until they ship; the Interactions menu greys them out meanwhile.</summary>
         public static int GetCapabilities()
         {
-            return 0;
+            if (!K9Partner.IsEquipped) return 0;
+            // Send is for the bite dog; Recall works for either. Track is still a stub.
+            return CapRecall | (K9Partner.Type == DogType.Bite ? CapSend : 0);
         }
 
         /// <summary>STUB. Will send the dog to follow the scent trail to a hidden suspect (target may be null = auto).</summary>
@@ -148,15 +150,33 @@ namespace DELIB_K9
         /// <summary>STUB. Will send the dog to chase and hold a suspect (target may be null = auto).</summary>
         public static bool SendToApprehend(Ped target)
         {
-            Game.DisplayNotification("~b~DELIB K9~w~: Send / Attack is coming soon.");
-            return false;
+            try
+            {
+                if (!K9Partner.IsEquipped) { Game.DisplayNotification("~y~DELIB_K9~w~: no K9 deployed."); return false; }
+                if (K9Partner.Type != DogType.Bite)
+                {
+                    Game.DisplayNotification("~y~DELIB_K9~w~: Send is only for the German Shepherd bite K9.");
+                    return false;
+                }
+                if (target != null)
+                {
+                    K9Partner.Bite(target);
+                    return true;
+                }
+                return K9SendPicker.Begin(false);
+            }
+            catch (Exception ex)
+            {
+                Game.LogTrivial("[DELIB_K9] SendToApprehend failed: " + ex);
+                return false;
+            }
         }
 
         /// <summary>STUB. Will call the dog off a track or attack and bring it back to heel.</summary>
         public static bool Recall()
         {
-            Game.DisplayNotification("~b~DELIB K9~w~: Recall is coming soon.");
-            return false;
+            try { return K9Partner.Recall(); }
+            catch (Exception ex) { Game.LogTrivial("[DELIB_K9] Recall failed: " + ex); return false; }
         }
 
         /// <summary>Sniffs the nearest valid target (non-police ped or vehicle) within range metres of the player.</summary>
@@ -208,7 +228,7 @@ namespace DELIB_K9
         /// <summary>True while a bite aim-picker or a look-at sniff picker is open.</summary>
         public static bool IsTargeting()
         {
-            return K9Targeting.Active;
+            return K9Targeting.Active || K9SendPicker.Active;
         }
 
         /// <summary>

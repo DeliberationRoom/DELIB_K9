@@ -47,6 +47,7 @@ namespace DELIB_K9
             _running = false;
             try { Functions.OnOnDutyStateChanged -= OnOnDutyStateChanged; } catch { }
             try { K9Targeting.Cancel(); } catch { }
+            try { K9SendPicker.Cancel(); } catch { }
             try { K9Menu.Cleanup(); } catch { }
             try { K9Partner.Remove(); } catch { }
             Fibers.SafeAbort(ref _updateFiber);
@@ -82,6 +83,13 @@ namespace DELIB_K9
             return false;
         }
 
+        internal static bool AnyModifierDown()
+        {
+            return Game.IsKeyDownRightNow(Keys.LShiftKey) || Game.IsKeyDownRightNow(Keys.RShiftKey) ||
+                   Game.IsKeyDownRightNow(Keys.LControlKey) || Game.IsKeyDownRightNow(Keys.RControlKey) ||
+                   Game.IsKeyDownRightNow(Keys.LMenu) || Game.IsKeyDownRightNow(Keys.RMenu);
+        }
+
         private static bool Pressed(Keys key, ref bool wasDown)
         {
             bool down = key != Keys.None && Game.IsKeyDownRightNow(key);
@@ -98,12 +106,18 @@ namespace DELIB_K9
             bool targetPedWasDown = true;
             bool targetVehicleWasDown = true;
             bool biteWasDown = true;
+            bool sendWasDown = true;
+            bool recallWasDown = true;
+            uint lastSendHint = 0;
             bool releaseWasDown = true;
             bool removeWasDown = true;
             uint lastPrWarning = 0;
 
             while (_running)
             {
+                // Safety net: never leave the world in slow motion if the picker died without cleaning up.
+                K9SendPicker.EnsureRestored();
+
                 if (IsInputBlocked())
                 {
                     GameFiber.Sleep(100);
@@ -133,6 +147,21 @@ namespace DELIB_K9
 
                     if (Pressed(Config.BiteKey, ref biteWasDown) && K9Partner.IsEquipped && K9Partner.Type == DogType.Bite)
                         K9Targeting.BeginBiteTarget();
+
+                    // Hold the Send key (default T) for the slow-mo picker. Not with Shift/Ctrl/Alt (PR tackle, Custom Pullover use those).
+                    bool sendDown = Config.SendPickKey != Keys.None && Game.IsKeyDownRightNow(Config.SendPickKey) && !AnyModifierDown();
+                    if (sendDown && !sendWasDown && !K9SendPicker.Active)
+                    {
+                        if (K9Partner.IsEquipped && K9Partner.Type == DogType.Bite) K9SendPicker.Begin(true);
+                        else if (K9Partner.IsEquipped && Game.GameTime - lastSendHint > 4000)
+                        {
+                            lastSendHint = Game.GameTime;
+                            Game.DisplayNotification("~y~DELIB_K9~w~: Send is only for the German Shepherd bite K9.");
+                        }
+                    }
+                    sendWasDown = sendDown;
+
+                    if (Pressed(Config.RecallKey, ref recallWasDown)) K9Partner.Recall();
 
                     if (Pressed(Config.ReleaseKey, ref releaseWasDown)) K9Partner.DELIB_K9_Release();
                     if (Pressed(Config.RemoveKey, ref removeWasDown)) K9Partner.DELIB_K9_Remove();

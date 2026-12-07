@@ -139,7 +139,12 @@ namespace DELIB_K9
             {
                 items.Add("Follow");
                 items.Add("Stay");
-                if (K9Partner.Type == DogType.Bite) items.Add("Target Ped and Bite");
+                if (K9Partner.Type == DogType.Bite)
+                {
+                    items.Add("Send: slow-mo pick");
+                    items.Add("Target Ped and Bite");
+                }
+                items.Add("Recall");
                 if (K9Partner.Type == DogType.Drug)
                 {
                     items.Add("Sniff nearest");
@@ -176,6 +181,8 @@ namespace DELIB_K9
             if (item.StartsWith("Equip Drug")) { K9Partner.Equip(DogType.Drug); CloseFromMenu(); return; }
             if (item == "Follow") { K9Partner.DELIB_K9_Follow(); CloseFromMenu(); return; }
             if (item == "Stay") { K9Partner.DELIB_K9_Stay(); CloseFromMenu(); return; }
+            if (item == "Send: slow-mo pick") { CloseFromMenu(); K9SendPicker.Begin(false); return; }
+            if (item == "Recall") { K9Partner.Recall(); CloseFromMenu(); return; }
             if (item == "Target Ped and Bite") { CloseFromMenu(); K9Targeting.BeginBiteTarget(); return; }
             if (item == "Sniff nearest") { CloseFromMenu(); K9Api.SniffNearest(30f); return; }
             if (item == "Sniff what I'm looking at") { CloseFromMenu(); K9Targeting.BeginLookSniff(); return; }

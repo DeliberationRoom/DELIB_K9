@@ -30,6 +30,14 @@ namespace DELIB_K9
         internal static int AlertSitSeconds = 6;
 
         // [Blip] police/friendly blue (HUD colour 3) and Chop dog sprite (442).
+        // [Send] slow-motion bite picker, hold and Recall
+        internal static Keys SendPickKey = Keys.T;
+        internal static Keys RecallKey = Keys.None;
+        internal static float SendTimeScale = 0.3f;
+        internal static float MaxSendRange = 80f;
+        internal static int SendMinSuspectHealth = 125;   // the hold never lets the suspect drop below this (dead at 100)
+        internal static float HandoffRange = 15f;         // player within this of a held suspect => hand off to PR
+
         internal static int BlipColor = 3;
         internal static int BlipSprite = 442;
         internal static float BlipScale = 0.7f;
@@ -67,6 +75,13 @@ namespace DELIB_K9
                 // Sniff is drug-dog only. AllowBiteDog is still read so Hanson's INI is not rewritten, but it is not honored.
                 if (AllowBiteDog)
                     Game.LogTrivial("[DELIB_K9] AllowBiteDog is true in the INI but sniff is drug-dog only; the setting is ignored.");
+
+                SendPickKey = ReadKey(ini, "Send", "SendPickKey", Keys.T, Keys.T);
+                RecallKey = ReadKey(ini, "Send", "RecallKey", Keys.None, Keys.None);
+                SendTimeScale = ReadNumber(ini, "Send", "TimeScale", 0.3f, 0.05f, 0.9f);
+                MaxSendRange = ReadNumber(ini, "Send", "MaxSendRange", 80f, 10f, 200f);
+                SendMinSuspectHealth = (int)ReadNumber(ini, "Send", "MinSuspectHealth", 125f, 101f, 199f);
+                HandoffRange = ReadNumber(ini, "Send", "HandoffRange", 15f, 5f, 50f);
 
                 BlipColor = (int)ReadNumber(ini, "Blip", "BlipColor", 3f, 0f, 85f);
                 BlipSprite = (int)ReadNumber(ini, "Blip", "BlipSprite", 442f, 1f, 826f);

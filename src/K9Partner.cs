@@ -191,7 +191,9 @@ namespace DELIB_K9
 
         internal static void Remove()
         {
+            _sendToken++;
             CancelTask();
+            try { K9SendPicker.Cancel(); } catch { }
             Fibers.SafeAbort(ref _fiber);
             _biteTarget = null;
             try
@@ -203,6 +205,7 @@ namespace DELIB_K9
             _blip = null;
             _partner = null;
             _mode = PartnerMode.Following;
+            ClearHate();
             ClearVehicleState();
             ResetFollowState();
         }
@@ -453,16 +456,21 @@ namespace DELIB_K9
             _mode = PartnerMode.Staying; // do not resume heel-follow mid-apprehend
             ResetFollowState();
             _busy = true;
-            _taskFiber = GameFiber.StartNew(delegate { RunApprehend(target); }, "DELIB_K9 apprehend");
-            Game.DisplayNotification("~r~DELIB K9~w~: Apprehending targeted suspect.");
+            int token = ++_sendToken;
+            _taskFiber = GameFiber.StartNew(delegate { RunApprehend(target, token); }, "DELIB_K9 apprehend");
+            Game.DisplayNotification("~r~DELIB K9~w~: Sending the K9 after the suspect.");
         }
 
+        private static int _sendToken;
+
         /// <summary>
-        /// Sprint straight to the chosen subject and engage. Clears any follow/stay task first
-        /// (the heel offset is behind the player — leaving it running sent the dog the wrong way).
+        /// Send: clear follow/stay, sprint straight to the chosen subject, engage, hold (suspect health is
+        /// kept above a floor so the bite is a hold, not a kill), then hand the held suspect to Policing
+        /// Redefined once the player is close. Stays on the suspect until Recall, arrest, or death.
         /// </summary>
-        private static void RunApprehend(Ped target)
+        private static void RunApprehend(Ped target, int token)
         {
+            bool endedNaturally = false;
             try
             {
                 if (!IsEquipped || target == null || !target.Exists()) return;
@@ -470,78 +478,205 @@ namespace DELIB_K9
                 _partner.Tasks.ClearImmediately();
 
                 float distance = _partner.DistanceTo(target);
-                int task = CurrentTaskStatus();
                 string model = "unknown";
                 try { model = target.Model.Name; } catch { }
-                Game.LogTrivial("[DELIB_K9] apprehend target handle=" + target.Handle
+                Game.LogTrivial("[DELIB_K9] send target handle=" + target.Handle
                     + " model=" + model
                     + " dist=" + distance.ToString("0.0")
-                    + " task=" + task
-                    + " dogHandle=" + _partner.Handle);
+                    + " dogHandle=" + _partner.Handle
+                    + " state=" + DogState());
 
-                // Close the gap at sprint speed first — TASK_COMBAT_PED alone often fails on animal peds
-                // and left the previous follow-behind-player task running (dog walked the opposite way).
+                // Close the gap at sprint speed first; combat alone can leave the previous follow task running.
                 if (distance > 2.0f)
                 {
-                    try
+                    try { NativeFunction.Natives.TASK_GO_TO_ENTITY(_partner, target, -1, 0.8f, 3.0f, 1073741824, 0); }
+                    catch (Exception ex) { Game.LogTrivial("[DELIB_K9] send go-to failed: " + ex.Message); }
+                    int deadline = Environment.TickCount + 20000;
+                    while (IsEquipped && target.Exists() && !target.IsDead && Environment.TickCount < deadline)
                     {
-                        NativeFunction.Natives.TASK_GO_TO_ENTITY(_partner, target, -1, 0.8f, 3.0f, 1073741824, 0);
-                    }
-                    catch (Exception ex) { Game.LogTrivial("[DELIB_K9] apprehend go-to failed: " + ex.Message); }
-                    uint deadline = Game.GameTime + 12000;
-                    while (IsEquipped && target.Exists() && !target.IsDead && Game.GameTime < deadline)
-                    {
-                        if (_partner.DistanceTo(target) <= 2.2f) break;
-                        // If the dog is moving away from the target, retask.
-                        float now = _partner.DistanceTo(target);
+                        float before = _partner.DistanceTo(target);
+                        if (before <= 2.2f) break;
                         GameFiber.Sleep(250);
                         if (!IsEquipped || !target.Exists()) return;
-                        if (_partner.DistanceTo(target) > now + 0.4f)
+                        float after = _partner.DistanceTo(target);
+                        if (after > before + 0.4f && _partner.Speed < 1f)
                         {
-                            Game.LogTrivial("[DELIB_K9] apprehend dog moved away (was " + now.ToString("0.0")
-                                + ", now " + _partner.DistanceTo(target).ToString("0.0") + "); retasking go-to.");
+                            Game.LogTrivial("[DELIB_K9] send: dog not closing (" + before.ToString("0.0") + " -> " + after.ToString("0.0") + "); retasking go-to.");
                             try { _partner.Tasks.ClearImmediately(); } catch { }
                             try { NativeFunction.Natives.TASK_GO_TO_ENTITY(_partner, target, -1, 0.8f, 3.0f, 1073741824, 0); } catch { }
                         }
                     }
                 }
-
                 if (!IsEquipped || !target.Exists() || target.IsDead) return;
+
                 try { _partner.Tasks.ClearImmediately(); } catch { }
                 PrepareDogForAttack(target);
                 try { NativeFunction.Natives.TASK_COMBAT_PED(_partner, target, 0, 16); }
-                catch (Exception ex) { Game.LogTrivial("[DELIB_K9] apprehend combat failed: " + ex.Message); }
-                Game.LogTrivial("[DELIB_K9] apprehend engaged handle=" + target.Handle
-                    + " dist=" + _partner.DistanceTo(target).ToString("0.0")
-                    + " task=" + CurrentTaskStatus());
+                catch (Exception ex) { Game.LogTrivial("[DELIB_K9] send combat failed: " + ex.Message); }
+                Game.LogTrivial("[DELIB_K9] send engaged handle=" + target.Handle
+                    + " dist=" + _partner.DistanceTo(target).ToString("0.0") + " state=" + DogState());
 
-                // Hold the attack until cuff, death, release, or the dog is removed.
-                while (IsEquipped && _biteTarget == target && target.Exists() && !target.IsDead)
+                try { NativeFunction.Natives.SET_PED_SUFFERS_CRITICAL_HITS(target, false); } catch { }
+
+                bool held = false;
+                int contactMs = 0;
+                int lastTick = Environment.TickCount;
+                int lastHandoff = 0;
+                bool refusedNotified = false;
+                while (IsEquipped && _biteTarget == target && target.Exists())
                 {
+                    if (target.IsDead)
+                    {
+                        Game.LogTrivial("[DELIB_K9] send: suspect handle=" + target.Handle + " is dead; ending send.");
+                        Game.DisplayNotification("~y~DELIB K9~w~: the suspect is down. Partner released.");
+                        endedNaturally = true;
+                        break;
+                    }
                     bool cuffed = false;
                     try { cuffed = Functions.IsPedArrested(target) || Functions.IsPedGettingArrested(target); } catch { }
                     cuffed = cuffed || PRBridge.IsPedArrested(target);
-                    if (cuffed) break;
-
-                    bool inCombat = false;
-                    try { inCombat = NativeFunction.Natives.IS_PED_IN_COMBAT<bool>(_partner, target); } catch { }
-                    if (!inCombat)
+                    if (cuffed)
                     {
-                        PrepareDogForAttack(target);
-                        try { NativeFunction.Natives.TASK_COMBAT_PED(_partner, target, 0, 16); } catch { }
+                        Game.LogTrivial("[DELIB_K9] send: suspect handle=" + target.Handle + " is arrested; releasing the K9.");
+                        Game.DisplayNotification("~g~DELIB K9~w~: suspect secured. Partner released.");
+                        endedNaturally = true;
+                        break;
                     }
-                    GameFiber.Sleep(400);
+
+                    // Hold, don't kill: keep the suspect above a health floor while the dog works.
+                    try { if (target.Health < Config.SendMinSuspectHealth) target.Health = Config.SendMinSuspectHealth; } catch { }
+
+                    int now = Environment.TickCount;
+                    int dt = now - lastTick;
+                    lastTick = now;
+                    float dist = _partner.DistanceTo(target);
+                    bool ragdoll = false;
+                    try { ragdoll = NativeFunction.Natives.IS_PED_RAGDOLL<bool>(target); } catch { }
+                    if (dist <= 2.8f) contactMs += dt; else contactMs = 0;
+
+                    if (!held && (contactMs >= 1500 || (ragdoll && dist <= 4f)))
+                    {
+                        held = true;
+                        Game.LogTrivial("[DELIB_K9] send: HOLD handle=" + target.Handle + " dist=" + dist.ToString("0.0") + " ragdoll=" + ragdoll);
+                        Game.DisplayNotification("~b~DELIB K9~w~: suspect held. Walk up to make the arrest, or Recall.");
+                    }
+                    else if (held && dist > 6f && !ragdoll)
+                    {
+                        held = false;
+                        contactMs = 0;
+                        Game.LogTrivial("[DELIB_K9] send: hold lost handle=" + target.Handle + " dist=" + dist.ToString("0.0"));
+                    }
+
+                    Ped player = Game.LocalPlayer.Character;
+                    if (held && player != null && player.Exists() && player.DistanceTo(target) <= Config.HandoffRange
+                        && unchecked(now - lastHandoff) >= 3000)
+                    {
+                        lastHandoff = now;
+                        bool ok = PRBridge.SetPedAsArrested(target);
+                        if (ok)
+                        {
+                            GameFiber.Sleep(600);
+                            ok = target.Exists() && (PRBridge.IsPedArrested(target) || Functions.IsPedArrested(target));
+                        }
+                        Game.LogTrivial("[DELIB_K9] send: handoff to PR handle=" + target.Handle + " accepted=" + ok
+                            + " playerDist=" + player.DistanceTo(target).ToString("0.0"));
+                        if (ok)
+                        {
+                            Game.DisplayNotification("~g~DELIB K9~w~: handed the suspect to Policing Redefined (arrested). Partner released.");
+                            endedNaturally = true;
+                            break;
+                        }
+                        if (!refusedNotified)
+                        {
+                            refusedNotified = true;
+                            Game.DisplayNotification("~y~DELIB K9~w~: Policing Redefined refused the handoff. Holding until Recall.");
+                        }
+                    }
+
+                    if (!held)
+                    {
+                        bool inCombat = false;
+                        try { inCombat = NativeFunction.Natives.IS_PED_IN_COMBAT<bool>(_partner, target); } catch { }
+                        if (!inCombat)
+                        {
+                            PrepareDogForAttack(target);
+                            try { NativeFunction.Natives.TASK_COMBAT_PED(_partner, target, 0, 16); } catch { }
+                        }
+                    }
+                    GameFiber.Sleep(150);
                 }
             }
             catch (System.Threading.ThreadAbortException) { }
             catch (Exception ex)
             {
-                Game.LogTrivial("[DELIB_K9] apprehend failed: " + ex);
+                Game.LogTrivial("[DELIB_K9] send failed: " + ex);
             }
             finally
             {
-                _busy = false;
+                // Only clean up if no newer Send/Recall has taken over (an aborted fiber can finish late).
+                try { if (target != null && target.Exists()) NativeFunction.Natives.SET_PED_SUFFERS_CRITICAL_HITS(target, true); } catch { }
+                if (token == _sendToken)
+                {
+                    _busy = false;
+                    ClearHate();
+                    if (IsEquipped && _biteTarget == target)
+                    {
+                        _biteTarget = null;
+                        try { _partner.Tasks.ClearImmediately(); } catch { }
+                        _mode = PartnerMode.Following;
+                        ResetFollowState();
+                        if (endedNaturally) Game.LogTrivial("[DELIB_K9] send finished; dog returned to follow.");
+                    }
+                }
             }
+        }
+
+        /// <summary>
+        /// Recall: stop the chase/hold (or a sniff), clear combat, return to follow and let the suspect go
+        /// (an already-arrested suspect stays arrested). Safe to call any time.
+        /// </summary>
+        internal static bool Recall()
+        {
+            if (!IsEquipped)
+            {
+                Game.DisplayNotification("~y~DELIB_K9~w~: no K9 deployed.");
+                return false;
+            }
+            if (IsInVehicle)
+            {
+                Game.DisplayNotification("~b~DELIB K9~w~: the K9 is in the vehicle; nothing to recall.");
+                return false;
+            }
+            Ped target = _biteTarget;
+            string desc = "none";
+            if (target != null && target.Exists())
+            {
+                string model = "unknown";
+                try { model = target.Model.Name; } catch { }
+                desc = "handle=" + target.Handle + " model=" + model + " dist=" + _partner.DistanceTo(target).ToString("0.0");
+            }
+            _sendToken++;           // an aborted send fiber must not touch state after this
+            CancelTask();
+            _biteTarget = null;
+            try { _partner.Tasks.ClearImmediately(); } catch { }
+            ClearHate();
+            _mode = PartnerMode.Following;
+            ResetFollowState();
+            Game.LogTrivial("[DELIB_K9] recall: target " + desc + "; combat cleared, dog following.");
+            Game.DisplayNotification("~b~DELIB K9~w~: recalled. Following.");
+            return true;
+        }
+
+        [ConsoleCommand("Recalls the K9: stops a chase/hold or sniff and returns to follow.")]
+        public static void DELIB_K9_Recall()
+        {
+            Recall();
+        }
+
+        [ConsoleCommand("Starts the slow-motion Send picker (bite K9). Click a person, Enter picks what you look at, Esc cancels.")]
+        public static void DELIB_K9_Send()
+        {
+            K9SendPicker.Begin(false);
         }
 
         private static void PrepareDogForAttack(Ped target)
@@ -575,7 +710,9 @@ namespace DELIB_K9
 
         private static uint _hateGroup;
         private static bool _hateGroupReady;
+        private static uint _hateTargetGroup;
 
+        /// <summary>The dog hates the subject's group only for the chase (cleared by ClearHate). Player and cops stay friendly.</summary>
         private static void HateTarget(Ped target)
         {
             try
@@ -589,11 +726,11 @@ namespace DELIB_K9
                 }
                 if (!_hateGroupReady || target == null || !target.Exists()) return;
                 uint targetGroup = NativeFunction.Natives.GET_PED_RELATIONSHIP_GROUP_HASH<uint>(target);
-                // 5 = Hate, 0 = Companion. Only the dog's hate-group hates the subject's group for this chase;
-                // we do not change the subject's group (PR / LSPDFR depend on it).
+                if (_hateTargetGroup != 0 && _hateTargetGroup != targetGroup)
+                    NativeFunction.Natives.CLEAR_RELATIONSHIP_BETWEEN_GROUPS(5, _hateGroup, _hateTargetGroup);
                 NativeFunction.Natives.SET_RELATIONSHIP_BETWEEN_GROUPS(5, _hateGroup, targetGroup);
+                _hateTargetGroup = targetGroup;
                 NativeFunction.Natives.SET_PED_RELATIONSHIP_GROUP_HASH(_partner, _hateGroup);
-                // Stay friendly to the player and cops even while the hate group is active.
                 Ped player = Game.LocalPlayer.Character;
                 if (player != null && player.Exists())
                 {
@@ -611,15 +748,27 @@ namespace DELIB_K9
             }
         }
 
-        private static int CurrentTaskStatus()
+        /// <summary>Undo HateTarget and put the dog back in its friendly group.</summary>
+        private static void ClearHate()
         {
             try
             {
-                // 0x2E85A751 = TASK_ANY? Use GO_TO_ENTITY and COMBAT_PED status if available.
-                int combat = NativeFunction.Natives.GET_SCRIPT_TASK_STATUS<int>(_partner, 0x2E85A751u);
-                return combat;
+                if (_hateGroupReady && _hateTargetGroup != 0)
+                    NativeFunction.Natives.CLEAR_RELATIONSHIP_BETWEEN_GROUPS(5, _hateGroup, _hateTargetGroup);
             }
-            catch { return -1; }
+            catch (Exception ex) { Game.LogTrivial("[DELIB_K9] ClearHate: " + ex.Message); }
+            _hateTargetGroup = 0;
+            try { if (IsEquipped) MakeFriendlyToPlayerAndCops(_partner); } catch { }
+        }
+
+        private static string DogState()
+        {
+            try
+            {
+                bool combat = NativeFunction.Natives.IS_PED_IN_COMBAT<bool>(_partner, 0);
+                return "speed=" + _partner.Speed.ToString("0.0") + ",inCombat=" + combat + ",follow=" + _followTaskActive + ",mode=" + _mode;
+            }
+            catch { return "n/a"; }
         }
 
         // ----- Main loop ---------------------------------------------------------------
