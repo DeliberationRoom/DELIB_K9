@@ -199,7 +199,7 @@ namespace DELIB_K9
 
         private static Keys CaptureKey()
         {
-            // Only letters, numbers (top row / numpad digits) and F13-F24 can be bound.
+            // Letters, numbers (top row / numpad digits), F13-F24, and End.
             for (int i = 8; i <= 254; i++)
             {
                 Keys key = (Keys)i;
@@ -273,7 +273,7 @@ namespace DELIB_K9
                 {
                     g.DrawRectangle(new RectangleF(x + 18f, y + h - 76f, w - 36f, 38f),
                         Color.FromArgb(255, 0, 0, 0));
-                    g.DrawText("Press a letter, number or F13-F24 for " + (_captureCommand ?? "command"), "Arial", 14f,
+                    g.DrawText("Press a letter, number, End or F13-F24 for " + (_captureCommand ?? "command"), "Arial", 14f,
                         new PointF(x + 28f, y + h - 66f), Color.FromArgb(255, 255, 210, 60));
                 }
             }

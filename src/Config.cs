@@ -9,8 +9,8 @@ namespace DELIB_K9
     {
         private const string IniPath = @"plugins\LSPDFR\DELIB_K9.ini";
 
-        // Hanson's keybind rule: letters, numbers (top row or numpad digits) or F13-F24 only.
-        internal const Keys DefaultMenuKey = Keys.F16;
+        // Letters, numbers (top row or numpad digits) or F13-F24, plus End (Hanson's explicit exception for the menu).
+        internal const Keys DefaultMenuKey = Keys.End;
 
         internal static Keys MenuKey = DefaultMenuKey;
         internal static Keys FollowKey = Keys.None;
@@ -65,10 +65,11 @@ namespace DELIB_K9
             }
         }
 
-        /// <summary>Letters A-Z, digits 0-9 (top row or numpad) and F13-F24. Keys.None means unbound.</summary>
+        /// <summary>Letters A-Z, digits 0-9 (top row or numpad), F13-F24, and End. Keys.None means unbound. Other OEM/symbol keys are rejected.</summary>
         internal static bool IsAllowedKey(Keys key)
         {
             if (key == Keys.None) return true;
+            if (key == Keys.End) return true; // explicit exception: K9 menu key
             if (key >= Keys.A && key <= Keys.Z) return true;
             if (key >= Keys.D0 && key <= Keys.D9) return true;
             if (key >= Keys.NumPad0 && key <= Keys.NumPad9) return true;
@@ -112,10 +113,10 @@ namespace DELIB_K9
             if (!Enum.TryParse(value, true, out parsed)) return fallback;
             if (!IsAllowedKey(parsed))
             {
-                // Rebind keys that break the letters/numbers/F13-F24 rule, and say so in the log.
+                // Rebind keys that break the letters/numbers/F13-F24/End rule, and say so in the log.
                 ini.Write(section, key, ruleFallback == Keys.None ? "None" : ruleFallback.ToString());
                 Game.LogTrivial("[DELIB_K9] " + section + "/" + key + "=" + parsed +
-                    " is not a letter, number or F13-F24 key; changed to " + ruleFallback + ".");
+                    " is not a letter, number, End or F13-F24 key; changed to " + ruleFallback + ".");
                 return ruleFallback;
             }
             return parsed;
