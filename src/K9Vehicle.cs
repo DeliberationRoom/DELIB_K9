@@ -31,12 +31,10 @@ namespace DELIB_K9
             _seat = -2;
         }
 
-        [ConsoleCommand("Loads the DELIB_K9 partner into your current or last vehicle.")]
+        [ConsoleCommand("Loads the DELIB_K9 partner into the nearest police vehicle (works from outside).")]
         public static void DELIB_K9_LoadVehicle()
         {
-            Ped player = Game.LocalPlayer.Character;
-            Vehicle v = player == null || !player.Exists() ? null : (player.CurrentVehicle ?? player.LastVehicle);
-            LoadIntoVehicle(v);
+            LoadIntoVehicle(FindNearestLoadVehicle());
         }
 
         [ConsoleCommand("Lets the DELIB_K9 partner out of the vehicle.")]
@@ -67,6 +65,37 @@ namespace DELIB_K9
             }
             catch { }
             return -2;
+        }
+
+        /// <summary>
+        /// Nearest police vehicle the dog can ride in, within MaxDogDistance of the dog (or the player
+        /// if the dog isn't out). Prefers the player's current/last vehicle when it's a valid police unit.
+        /// </summary>
+        internal static Vehicle FindNearestLoadVehicle()
+        {
+            Ped player = Game.LocalPlayer.Character;
+            if (player == null || !player.Exists()) return null;
+            Vector3 origin = IsEquipped ? _partner.Position : player.Position;
+            float range = Config.MaxDogDistance;
+
+            Vehicle preferred = null;
+            try { preferred = player.CurrentVehicle ?? player.LastVehicle; } catch { }
+            if (preferred != null && preferred.Exists() && !preferred.IsDead &&
+                PoliceCheck.IsPoliceVehicle(preferred) && !IsUnsuitableVehicle(preferred) &&
+                FindSeat(preferred) != -2 && preferred.Position.DistanceTo(origin) <= range)
+                return preferred;
+
+            Vehicle best = null;
+            float bestDist = float.MaxValue;
+            foreach (Entity e in World.GetEntities(origin, range, GetEntitiesFlags.ConsiderAllVehicles))
+            {
+                Vehicle v = e as Vehicle;
+                if (v == null || !v.Exists() || v.IsDead || !PoliceCheck.IsPoliceVehicle(v) || IsUnsuitableVehicle(v)) continue;
+                if (FindSeat(v) == -2) continue;
+                float dist = v.Position.DistanceTo(origin);
+                if (dist < bestDist) { bestDist = dist; best = v; }
+            }
+            return best;
         }
 
         internal static bool CanLoadInto(Vehicle v, out string reason)

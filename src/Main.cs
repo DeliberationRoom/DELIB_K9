@@ -14,8 +14,27 @@ namespace DELIB_K9
 
         public override void Initialize()
         {
+            StartSession();
+        }
+
+        /// <summary>LSPDFR calls this on a later on-duty after Finally; the base method is a no-op.</summary>
+        public override void InitializeAgain()
+        {
+            StartSession();
+        }
+
+        public override void Finally()
+        {
+            StopSession();
+            Game.LogTrivial("[DELIB_K9] unloaded.");
+        }
+
+        private static void StartSession()
+        {
+            StopSession();
             Config.Load();
             K9Menu.Initialize();
+            Functions.OnOnDutyStateChanged -= OnOnDutyStateChanged;
             Functions.OnOnDutyStateChanged += OnOnDutyStateChanged;
             _running = true;
             _updateFiber = GameFiber.StartNew(UpdateLoop, "DELIB_K9 main");
@@ -23,7 +42,7 @@ namespace DELIB_K9
                 " (console: DELIB_K9_Menu).");
         }
 
-        public override void Finally()
+        private static void StopSession()
         {
             _running = false;
             try { Functions.OnOnDutyStateChanged -= OnOnDutyStateChanged; } catch { }
@@ -31,7 +50,6 @@ namespace DELIB_K9
             try { K9Menu.Cleanup(); } catch { }
             try { K9Partner.Remove(); } catch { }
             Fibers.SafeAbort(ref _updateFiber);
-            Game.LogTrivial("[DELIB_K9] unloaded.");
         }
 
         [ConsoleCommand("Opens or closes the DELIB_K9 menu.")]

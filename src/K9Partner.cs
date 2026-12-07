@@ -89,8 +89,9 @@ namespace DELIB_K9
             if (!IsEquipped) { Game.Console.Print("DELIB_K9: no partner equipped."); return; }
             if (IsInVehicle)
             {
+                // Stay seated until an explicit Exit/Unload. Remember Follow for after unload.
                 _mode = PartnerMode.Following;
-                ExitVehicle();
+                Game.DisplayNotification("~b~DELIB K9~w~: still in the vehicle. It will follow when you unload it.");
                 return;
             }
             CancelTask();

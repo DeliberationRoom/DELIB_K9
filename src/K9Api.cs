@@ -95,10 +95,17 @@ namespace DELIB_K9
             catch { return false; }
         }
 
+        /// <summary>Nearest police vehicle the dog can be loaded into, or null.</summary>
+        public static Vehicle FindNearestLoadVehicle()
+        {
+            try { return K9Partner.FindNearestLoadVehicle(); }
+            catch { return null; }
+        }
+
         /// <summary>Dog walks to a free rear (or front passenger) door and gets in. Returns false (with a notification) if it can't start.</summary>
         public static bool LoadIntoVehicle(Vehicle vehicle)
         {
-            return K9Partner.LoadIntoVehicle(vehicle);
+            return K9Partner.LoadIntoVehicle(vehicle ?? K9Partner.FindNearestLoadVehicle());
         }
 
         /// <summary>Lets the dog out of its vehicle. Returns false (with a notification) if it can't start.</summary>
