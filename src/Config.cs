@@ -37,6 +37,7 @@ namespace DELIB_K9
         internal static float MaxSendRange = 80f;
         internal static int SendMinSuspectHealth = 125;   // the hold never lets the suspect drop below this (dead at 100)
         internal static float HandoffRange = 15f;         // player within this of a held suspect => hand off to PR
+        internal static bool KillProtection = true;       // invincible + melee proofs + health clamp; a Send must not kill
 
         internal static int BlipColor = 3;
         internal static int BlipSprite = 442;
@@ -82,6 +83,7 @@ namespace DELIB_K9
                 MaxSendRange = ReadNumber(ini, "Send", "MaxSendRange", 80f, 10f, 200f);
                 SendMinSuspectHealth = (int)ReadNumber(ini, "Send", "MinSuspectHealth", 125f, 101f, 199f);
                 HandoffRange = ReadNumber(ini, "Send", "HandoffRange", 15f, 5f, 50f);
+                KillProtection = ReadBool(ini, "Send", "KillProtection", true);
 
                 BlipColor = (int)ReadNumber(ini, "Blip", "BlipColor", 3f, 0f, 85f);
                 BlipSprite = (int)ReadNumber(ini, "Blip", "BlipSprite", 442f, 1f, 826f);

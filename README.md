@@ -7,7 +7,7 @@ A LSPDFR/RAGE Plugin Hook mod for a controllable K9 partner.
 - Equip one German Shepherd bite partner or Labrador drug partner per shift
 - Equip, follow, stay, remove, and release through the End-key menu
 - Sniff: look at a person or vehicle (no weapon aim) and press Enter, or sniff the nearest valid target. World-menu K9 Sniff (Left Alt) still works, drug K9 only (hidden for the bite dog). Cops and police vehicles are skipped.
-- Send (bite K9): hold T (INI `[Send] SendPickKey`) for a slow-motion picker, click a boxed person (red = suspect). The dog sprints, bites and holds; walk up within 15 m and it is handed to Policing Redefined as arrested. Recall (End menu, self menu, `DELIB_K9_Recall`, optional `RecallKey`) stops it.
+- Send (bite K9): hold T (INI `[Send] SendPickKey`) for a slow-motion picker, click a boxed person (red = suspect). The dog sprints, bites and holds (the suspect is invincible for the Send, `[Send] KillProtection=true`); walk up within 15 m and it is handed to Policing Redefined as arrested. Recall (End menu, self menu, `DELIB_K9_Recall`, optional `RecallKey`) stops it.
 - Bite (older): aim at a ped with the crosshair and press Enter (pursuits only; sniff never uses free-aim)
 - Bite suspects are kept under K9 control until LSPDFR or Policing Redefined reports a cuff/arrest
 - Drug indications support sit, bark, or notification-only behavior
