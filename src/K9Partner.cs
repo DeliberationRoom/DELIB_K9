@@ -20,7 +20,7 @@ namespace DELIB_K9
         Staying
     }
 
-    internal static class K9Partner
+    internal static partial class K9Partner
     {
         private const string IndicationDict = "creatures@rottweiler@indication@";
         private const string BarkDict = "creatures@rottweiler@amb@world_dog_barking@idle_a";
@@ -59,6 +59,11 @@ namespace DELIB_K9
             get { return IsEquipped ? _partner : null; }
         }
 
+        internal static PartnerMode Mode
+        {
+            get { return _mode; }
+        }
+
         [ConsoleCommand("Spawns a German Shepherd K9 partner for bite work.")]
         public static void DELIB_K9_EquipBite()
         {
@@ -82,6 +87,12 @@ namespace DELIB_K9
         public static void DELIB_K9_Follow()
         {
             if (!IsEquipped) { Game.Console.Print("DELIB_K9: no partner equipped."); return; }
+            if (IsInVehicle)
+            {
+                _mode = PartnerMode.Following;
+                ExitVehicle();
+                return;
+            }
             CancelTask();
             _biteTarget = null;
             _mode = PartnerMode.Following;
@@ -94,6 +105,12 @@ namespace DELIB_K9
         public static void DELIB_K9_Stay()
         {
             if (!IsEquipped) { Game.Console.Print("DELIB_K9: no partner equipped."); return; }
+            if (IsInVehicle)
+            {
+                _mode = PartnerMode.Staying;
+                Game.DisplayNotification("~b~DELIB K9~w~: staying in the vehicle.");
+                return;
+            }
             CancelTask();
             _biteTarget = null;
             _mode = PartnerMode.Staying;
@@ -193,6 +210,7 @@ namespace DELIB_K9
             _blip = null;
             _partner = null;
             _mode = PartnerMode.Following;
+            ClearVehicleState();
             ResetFollowState();
         }
 
@@ -234,6 +252,11 @@ namespace DELIB_K9
             if (IsBusy)
             {
                 Game.DisplayNotification("~y~DELIB K9~w~: the dog is already busy.");
+                return false;
+            }
+            if (IsInVehicle)
+            {
+                Game.DisplayNotification("~y~DELIB K9~w~: let the dog out of the vehicle first.");
                 return false;
             }
             if (target == null || !target.Exists()) return false;
@@ -426,6 +449,11 @@ namespace DELIB_K9
                 Game.DisplayNotification("~y~DELIB_K9~w~: cannot target the player.");
                 return;
             }
+            if (IsInVehicle)
+            {
+                Game.DisplayNotification("~y~DELIB K9~w~: let the dog out of the vehicle first.");
+                return;
+            }
 
             CancelTask();
             _biteTarget = target;
@@ -463,7 +491,11 @@ namespace DELIB_K9
 
                 if (IsBusy)
                 {
-                    // A sniff owns the dog's tasks right now.
+                    // A sniff / load / exit owns the dog's tasks right now.
+                }
+                else if (_vehicle != null)
+                {
+                    MaintainInVehicle(player);
                 }
                 else if (_biteTarget != null && _biteTarget.Exists())
                 {
@@ -514,6 +546,7 @@ namespace DELIB_K9
             _partner = null;
             _fiber = null;
             _mode = PartnerMode.Following;
+            ClearVehicleState();
             Game.DisplayNotification("~r~DELIB_K9~w~: your K9 partner is down. You can equip a new partner.");
             Game.LogTrivial("[DELIB_K9] Partner died and was cleaned up.");
         }

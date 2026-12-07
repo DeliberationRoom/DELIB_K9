@@ -10,7 +10,7 @@ namespace DELIB_K9
     public static class K9Api
     {
         /// <summary>Bump when the method shapes below change.</summary>
-        public const int Version = 1;
+        public const int Version = 2;
 
         /// <summary>True when Hanson's K9 is spawned and alive.</summary>
         public static bool IsPartnerDeployed()
@@ -37,7 +37,7 @@ namespace DELIB_K9
         {
             try
             {
-                if (!K9Partner.IsEquipped || K9Partner.IsBusy) return false;
+                if (!K9Partner.IsEquipped || K9Partner.IsBusy || K9Partner.IsInVehicle) return false;
                 if (K9Partner.Type == DogType.Bite && !Config.AllowBiteDog) return false;
                 if (target == null || !target.Exists()) return false;
                 Ped ped = target as Ped;
@@ -62,6 +62,55 @@ namespace DELIB_K9
         public static bool SniffVehicle(Vehicle vehicle)
         {
             return K9Partner.BeginSniff(vehicle, false);
+        }
+
+        // ----- v2: vehicle and stay/follow -----
+
+        /// <summary>The K9 ped, or null if none is deployed.</summary>
+        public static Ped GetPartner()
+        {
+            return K9Partner.Partner;
+        }
+
+        public static bool IsPartnerInVehicle()
+        {
+            return K9Partner.IsInVehicle;
+        }
+
+        /// <summary>The vehicle the dog is riding in, or null.</summary>
+        public static Vehicle GetPartnerVehicle()
+        {
+            return K9Partner.CurrentVehicle;
+        }
+
+        public static bool IsPartnerStaying()
+        {
+            return K9Partner.IsEquipped && K9Partner.Mode == PartnerMode.Staying;
+        }
+
+        /// <summary>Whether the dog could be loaded into this vehicle right now.</summary>
+        public static bool CanLoadInto(Vehicle vehicle)
+        {
+            try { string reason; return K9Partner.CanLoadInto(vehicle, out reason); }
+            catch { return false; }
+        }
+
+        /// <summary>Dog walks to a free rear (or front passenger) door and gets in. Returns false (with a notification) if it can't start.</summary>
+        public static bool LoadIntoVehicle(Vehicle vehicle)
+        {
+            return K9Partner.LoadIntoVehicle(vehicle);
+        }
+
+        /// <summary>Lets the dog out of its vehicle. Returns false (with a notification) if it can't start.</summary>
+        public static bool ExitVehicle()
+        {
+            return K9Partner.ExitVehicle();
+        }
+
+        /// <summary>Follow if staying, stay if following. Returns true if the dog is now staying.</summary>
+        public static bool ToggleStayFollow()
+        {
+            return K9Partner.ToggleStayFollow();
         }
     }
 }
