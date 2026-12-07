@@ -122,13 +122,17 @@ namespace DELIB_K9
                     if (Pressed(Config.StayKey, ref stayWasDown)) K9Partner.DELIB_K9_Stay();
 
                     if (Pressed(Config.TargetPedKey, ref targetPedWasDown) && K9Partner.IsEquipped)
-                        K9Targeting.BeginPedTarget(K9Partner.Type == DogType.Drug);
+                    {
+                        if (K9Partner.Type == DogType.Bite) K9Targeting.BeginBiteTarget();
+                        else K9Targeting.BeginLookSniff();
+                    }
 
-                    if (Pressed(Config.TargetVehicleKey, ref targetVehicleWasDown) && K9Partner.IsEquipped && K9Partner.Type == DogType.Drug)
-                        K9Targeting.BeginVehicleTarget();
+                    if (Pressed(Config.TargetVehicleKey, ref targetVehicleWasDown) && K9Partner.IsEquipped
+                        && K9Partner.Type == DogType.Drug)
+                        K9Targeting.BeginLookSniff();
 
                     if (Pressed(Config.BiteKey, ref biteWasDown) && K9Partner.IsEquipped && K9Partner.Type == DogType.Bite)
-                        K9Targeting.BeginPedTarget(false);
+                        K9Targeting.BeginBiteTarget();
 
                     if (Pressed(Config.ReleaseKey, ref releaseWasDown)) K9Partner.DELIB_K9_Release();
                     if (Pressed(Config.RemoveKey, ref removeWasDown)) K9Partner.DELIB_K9_Remove();

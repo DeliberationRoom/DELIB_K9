@@ -18,6 +18,12 @@ namespace DELIB_K9
             return K9Partner.IsEquipped;
         }
 
+        /// <summary>True when the Labrador drug K9 is deployed. Sniff is drug-dog only.</summary>
+        public static bool IsDrugPartner()
+        {
+            return K9Partner.IsEquipped && K9Partner.Type == DogType.Drug;
+        }
+
         /// <summary>True while the dog is running a sniff.</summary>
         public static bool IsBusy()
         {
@@ -38,7 +44,7 @@ namespace DELIB_K9
             try
             {
                 if (!K9Partner.IsEquipped || K9Partner.IsBusy || K9Partner.IsInVehicle) return false;
-                if (K9Partner.Type == DogType.Bite && !Config.AllowBiteDog) return false;
+                if (K9Partner.Type != DogType.Drug) return false;
                 if (target == null || !target.Exists()) return false;
                 Ped ped = target as Ped;
                 if (ped != null && (!ped.IsHuman || ped.IsDead || ped == Game.LocalPlayer.Character || ped.IsInAnyVehicle(false))) return false;
@@ -165,6 +171,11 @@ namespace DELIB_K9
                     Game.DisplayNotification("~y~DELIB_K9~w~: no K9 deployed.");
                     return false;
                 }
+                if (K9Partner.Type != DogType.Drug)
+                {
+                    Game.DisplayNotification("~y~DELIB_K9~w~: sniff is only available with the Labrador drug K9.");
+                    return false;
+                }
                 if (range < 3f) range = 3f;
                 if (range > 40f) range = 40f;
 
@@ -194,17 +205,44 @@ namespace DELIB_K9
             }
         }
 
-        /// <summary>Starts the crosshair target picker (ENTER confirms, ESC cancels) to sniff a ped or a vehicle.</summary>
+        /// <summary>True while a bite aim-picker or a look-at sniff picker is open.</summary>
+        public static bool IsTargeting()
+        {
+            return K9Targeting.Active;
+        }
+
+        /// <summary>
+        /// Look-at sniff picker: camera-forward ray, highlight, ENTER confirms, ESC cancels.
+        /// Player is kept unarmed; never free-aims. The vehicle argument is ignored (kept so older callers still compile).
+        /// </summary>
         public static bool PickSniffTarget(bool vehicle)
         {
-            if (!K9Partner.IsEquipped)
+            return BeginLookSniff();
+        }
+
+        /// <summary>Look-at sniff picker (no weapon drawn, no aim pose). ENTER confirms, ESC cancels.</summary>
+        public static bool BeginLookSniff()
+        {
+            try
             {
-                Game.DisplayNotification("~y~DELIB_K9~w~: no K9 deployed.");
+                if (!K9Partner.IsEquipped)
+                {
+                    Game.DisplayNotification("~y~DELIB_K9~w~: no K9 deployed.");
+                    return false;
+                }
+                if (K9Partner.Type != DogType.Drug)
+                {
+                    Game.DisplayNotification("~y~DELIB_K9~w~: sniff is only available with the Labrador drug K9.");
+                    return false;
+                }
+                K9Targeting.BeginLookSniff();
+                return K9Targeting.Active;
+            }
+            catch (Exception ex)
+            {
+                Game.LogTrivial("[DELIB_K9] BeginLookSniff failed: " + ex);
                 return false;
             }
-            if (vehicle) K9Targeting.BeginVehicleTarget();
-            else K9Targeting.BeginPedTarget(true);
-            return true;
         }
     }
 }

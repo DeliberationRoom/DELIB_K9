@@ -29,6 +29,11 @@ namespace DELIB_K9
         internal static float MaxDogDistance = 30f;
         internal static int AlertSitSeconds = 6;
 
+        // [Blip] police/friendly blue (HUD colour 3) and Chop dog sprite (442).
+        internal static int BlipColor = 3;
+        internal static int BlipSprite = 442;
+        internal static float BlipScale = 0.7f;
+
         internal static void Load()
         {
             try
@@ -58,6 +63,14 @@ namespace DELIB_K9
                 AllowBiteDog = ReadBool(ini, "Sniff", "AllowBiteDog", true);
                 MaxDogDistance = ReadNumber(ini, "Sniff", "MaxDogDistance", 30f, 5f, 100f);
                 AlertSitSeconds = (int)ReadNumber(ini, "Sniff", "AlertSitSeconds", 6f, 0f, 60f);
+
+                // Sniff is drug-dog only. AllowBiteDog is still read so Hanson's INI is not rewritten, but it is not honored.
+                if (AllowBiteDog)
+                    Game.LogTrivial("[DELIB_K9] AllowBiteDog is true in the INI but sniff is drug-dog only; the setting is ignored.");
+
+                BlipColor = (int)ReadNumber(ini, "Blip", "BlipColor", 3f, 0f, 85f);
+                BlipSprite = (int)ReadNumber(ini, "Blip", "BlipSprite", 442f, 1f, 826f);
+                BlipScale = ReadNumber(ini, "Blip", "BlipScale", 0.7f, 0.4f, 1.5f);
             }
             catch (Exception ex)
             {

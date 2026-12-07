@@ -142,8 +142,8 @@ namespace DELIB_K9
                 if (K9Partner.Type == DogType.Bite) items.Add("Target Ped and Bite");
                 if (K9Partner.Type == DogType.Drug)
                 {
-                    items.Add("Target Ped to Search");
-                    items.Add("Target Vehicle to Search");
+                    items.Add("Sniff nearest");
+                    items.Add("Sniff what I'm looking at");
                 }
                 items.Add("Release Bite");
                 items.Add("Remove K9");
@@ -176,9 +176,9 @@ namespace DELIB_K9
             if (item.StartsWith("Equip Drug")) { K9Partner.Equip(DogType.Drug); CloseFromMenu(); return; }
             if (item == "Follow") { K9Partner.DELIB_K9_Follow(); CloseFromMenu(); return; }
             if (item == "Stay") { K9Partner.DELIB_K9_Stay(); CloseFromMenu(); return; }
-            if (item == "Target Ped and Bite") { CloseFromMenu(); K9Targeting.BeginPedTarget(false); return; }
-            if (item == "Target Ped to Search") { CloseFromMenu(); K9Targeting.BeginPedTarget(true); return; }
-            if (item == "Target Vehicle to Search") { CloseFromMenu(); K9Targeting.BeginVehicleTarget(); return; }
+            if (item == "Target Ped and Bite") { CloseFromMenu(); K9Targeting.BeginBiteTarget(); return; }
+            if (item == "Sniff nearest") { CloseFromMenu(); K9Api.SniffNearest(30f); return; }
+            if (item == "Sniff what I'm looking at") { CloseFromMenu(); K9Targeting.BeginLookSniff(); return; }
             if (item == "Release Bite") { K9Partner.DELIB_K9_Release(); CloseFromMenu(); return; }
             if (item == "Remove K9") { K9Partner.DELIB_K9_Remove(); CloseFromMenu(); return; }
             if (item.StartsWith("Drug Indicator"))
