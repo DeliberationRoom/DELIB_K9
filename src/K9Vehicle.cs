@@ -88,9 +88,11 @@ namespace DELIB_K9
             string reason;
             if (!CanLoadInto(v, out reason))
             {
+                Game.LogTrivial("[DELIB_K9] load refused: " + reason);
                 Game.DisplayNotification("~y~DELIB K9~w~: " + reason);
                 return false;
             }
+            Game.LogTrivial("[DELIB_K9] load starting into " + v.Model.Name + " seat " + FindSeat(v) + ".");
             int seat = FindSeat(v);
             _busy = true;
             _biteTarget = null;
@@ -162,9 +164,34 @@ namespace DELIB_K9
             return fallback;
         }
 
+        /// <summary>Puts the dog in a seat and stops the game ejecting the animal ped.</summary>
+        private static bool SeatDog(Vehicle v, int seat)
+        {
+            if (!IsEquipped || v == null || !v.Exists()) return false;
+            try
+            {
+                _partner.BlockPermanentEvents = true;
+                NativeFunction.Natives.SET_PED_CAN_RAGDOLL(_partner, false);
+                NativeFunction.Natives.SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE(_partner, 1); // never
+                NativeFunction.Natives.SET_PED_CONFIG_FLAG(_partner, 32, false);  // don't fly through windscreen
+                NativeFunction.Natives.SET_PED_CONFIG_FLAG(_partner, 281, true);  // die in vehicle? keep seated on crash
+                NativeFunction.Natives.SET_PED_KEEP_TASK(_partner, true);
+            }
+            catch { }
+            try { NativeFunction.Natives.SET_PED_INTO_VEHICLE(_partner, v, seat); } catch { }
+            GameFiber.Sleep(100);
+            if (!_partner.IsInVehicle(v, false))
+            {
+                try { _partner.WarpIntoVehicle(v, seat); } catch { }
+                GameFiber.Sleep(100);
+            }
+            return _partner.Exists() && v.Exists() && _partner.IsInVehicle(v, false);
+        }
+
         private static void PlaySit()
         {
             if (!IsEquipped || !LoadDict(InVehicleDict)) return;
+            // Flag 1 = loop so the sit pose holds while driving.
             try { NativeFunction.Natives.TASK_PLAY_ANIM(_partner, InVehicleDict, "sit", 2f, -2f, -1, 1, 0f, false, false, false); } catch { }
         }
 
@@ -192,11 +219,14 @@ namespace DELIB_K9
             }
             if (!IsEquipped || !v.Exists()) return;
 
-            _partner.WarpIntoVehicle(v, seat);
-            if (LoadDict(InVehicleDict))
+            // Animal peds can't use TASK_ENTER_VEHICLE. Warp/SET_PED_INTO_VEHICLE, then the sit
+            // loop — do NOT play "get_in" after seating; that clip is an enter-from-outside anim
+            // and kicks the dog back out.
+            if (!SeatDog(v, seat))
             {
-                try { NativeFunction.Natives.TASK_PLAY_ANIM(_partner, InVehicleDict, "get_in", 4f, -2f, -1, 0, 0f, false, false, false); } catch { }
-                GameFiber.Sleep((int)(Math.Min(2.5f, AnimSeconds(InVehicleDict, "get_in", 1.2f)) * 1000));
+                Game.LogTrivial("[DELIB_K9] load: SET_PED_INTO_VEHICLE / warp failed for seat " + seat + ".");
+                Game.DisplayNotification("~r~DELIB K9~w~: couldn't seat the dog.");
+                return;
             }
             PlaySit();
             if (doorValid && v.Exists())
@@ -209,10 +239,12 @@ namespace DELIB_K9
             {
                 _vehicle = v;
                 _seat = seat;
+                Game.LogTrivial("[DELIB_K9] load: dog seated in " + v.Model.Name + " seat " + seat + ".");
                 Game.DisplayNotification("~g~DELIB K9~w~: dog loaded. It stays in the vehicle until you let it out.");
             }
             else
             {
+                Game.LogTrivial("[DELIB_K9] load: ped was not IsInVehicle after seating.");
                 Game.DisplayNotification("~r~DELIB K9~w~: couldn't seat the dog.");
             }
         }
@@ -233,10 +265,13 @@ namespace DELIB_K9
             }
             if (!_partner.IsInVehicle(_vehicle, false))
             {
-                if (_seat != -2 && _vehicle.IsSeatFree(_seat)) _partner.WarpIntoVehicle(_vehicle, _seat);
+                if (_seat != -2 && _vehicle.IsSeatFree(_seat) && SeatDog(_vehicle, _seat))
+                {
+                    PlaySit();
+                }
                 else
                 {
-                    // Seat taken by someone else: treat it as having got out.
+                    Game.LogTrivial("[DELIB_K9] load: dog left the vehicle and couldn't be reseated (seat=" + _seat + ").");
                     ClearVehicleState();
                     ResetFollowState();
                     return;
