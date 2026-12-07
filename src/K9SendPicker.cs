@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Runtime.ExceptionServices;
+using System.Security;
 using System.Windows.Forms;
 using LSPD_First_Response.Mod.API;
 using Rage;
@@ -60,7 +62,7 @@ namespace DELIB_K9
                     Game.DisplayNotification("~y~DELIB K9~w~: let the dog out of the vehicle first.");
                     return false;
                 }
-                if (player == null || !player.Exists() || player.IsDead || player.IsInAnyVehicle(false))
+                if (!SafePed.Alive(player) || player.IsInAnyVehicle(false))
                 {
                     Game.DisplayNotification("~y~DELIB K9~w~: get out of the vehicle to send the K9.");
                     return false;
@@ -119,7 +121,7 @@ namespace DELIB_K9
                 {
                     if (Main.IsInputBlocked()) break;
                     Ped player = Game.LocalPlayer.Character;
-                    if (player == null || !player.Exists() || player.IsDead || player.IsInAnyVehicle(false)) break;
+                    if (!SafePed.Alive(player) || player.IsInAnyVehicle(false)) break;
                     if (!K9Partner.IsEquipped || K9Partner.Type != DogType.Bite || K9Partner.IsInVehicle) break;
                     if (_holdMode)
                     {
@@ -206,7 +208,7 @@ namespace DELIB_K9
             {
                 try
                 {
-                    if (picked.Exists() && !picked.IsDead)
+                    if (SafePed.Alive(picked))
                     {
                         string model = "unknown";
                         try { model = picked.Model.Name; } catch { }
@@ -268,6 +270,7 @@ namespace DELIB_K9
 
         private static void Rescan(Ped player, List<Ped> peds, HashSet<uint> suspects)
         {
+            DropStalePeds(peds);
             peds.Clear();
             suspects.Clear();
             try
@@ -278,7 +281,7 @@ namespace DELIB_K9
                     Ped[] list = Functions.GetPursuitPeds(pursuit);
                     if (list != null)
                         foreach (Ped p in list)
-                            if (p != null && p.Exists()) suspects.Add((uint)p.Handle.Value);
+                            if (SafePed.Alive(p)) suspects.Add((uint)p.Handle.Value);
                 }
             }
             catch { }
@@ -287,7 +290,7 @@ namespace DELIB_K9
             foreach (Entity entity in World.GetEntities(player.Position, Config.MaxSendRange, GetEntitiesFlags.ConsiderAllPeds))
             {
                 Ped ped = entity as Ped;
-                if (ped == null || !ped.Exists() || ped.IsDead) continue;
+                if (!SafePed.Alive(ped)) continue;
                 if (ped == player || ped == dog || !ped.IsHuman) continue;
                 if (ped.IsInAnyVehicle(false)) continue;
                 if (PoliceCheck.IsPolice(ped)) continue;
@@ -305,6 +308,7 @@ namespace DELIB_K9
 
         private static List<Entry> ProjectAll(List<Ped> peds, HashSet<uint> suspects, Size res)
         {
+            DropStalePeds(peds);
             var result = new List<Entry>();
             Vector3 camPos = NativeFunction.Natives.GET_FINAL_RENDERED_CAM_COORD<Vector3>();
             Vector3 camRot = NativeFunction.Natives.GET_FINAL_RENDERED_CAM_ROT<Vector3>(2);
@@ -322,7 +326,7 @@ namespace DELIB_K9
 
             foreach (Ped ped in peds)
             {
-                if (ped == null || !ped.Exists() || ped.IsDead) continue;
+                if (!SafePed.Alive(ped)) continue;
                 Vector3 pos = ped.Position;
                 PointF head, feet;
                 if (!Project(pos + new Vector3(0f, 0f, 0.85f), camPos, right, forward, up, tanX, tanY, res, out head)) continue;
@@ -371,7 +375,7 @@ namespace DELIB_K9
             float bestOff = 1.8f;
             foreach (Ped ped in peds)
             {
-                if (ped == null || !ped.Exists() || ped.IsDead) continue;
+                if (!SafePed.Alive(ped)) continue;
                 Vector3 p = ped.Position;
                 float along = Vector3.Dot(p - origin, dir);
                 if (along < 1f || along > Config.MaxSendRange) continue;
@@ -382,6 +386,15 @@ namespace DELIB_K9
         }
 
         // ----- drawing --------------------------------------------------------
+
+        private static void DropStalePeds(List<Ped> peds)
+        {
+            if (peds == null) return;
+            for (int i = peds.Count - 1; i >= 0; i--)
+            {
+                if (!SafePed.Alive(peds[i])) peds.RemoveAt(i);
+            }
+        }
 
         private static void HookRender(bool on)
         {
@@ -398,6 +411,8 @@ namespace DELIB_K9
             }
         }
 
+        [HandleProcessCorruptedStateExceptions]
+        [SecurityCritical]
         private static void Render(object sender, GraphicsEventArgs e)
         {
             if (!_active) return;

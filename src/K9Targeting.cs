@@ -1,4 +1,6 @@
 using System;
+using System.Runtime.ExceptionServices;
+using System.Security;
 using System.Windows.Forms;
 using Rage;
 using Rage.Native;
@@ -30,6 +32,10 @@ namespace DELIB_K9
         private static bool _enterWasDown;
         private static bool _escapeWasDown;
         private static Entity _hovered;
+        private static bool _markerOn;
+        private static Vector3 _markerPos;
+        private static float _markerHeight;
+
         private static uint _savedWeapon;
         private static bool _disarmed;
         private static bool _renderHooked;
@@ -176,7 +182,7 @@ namespace DELIB_K9
                     try
                     {
                         Ped hitPed = ray.HitEntity as Ped;
-                        if (hitPed != null && hitPed.Exists() && !hitPed.IsDead
+                        if (SafePed.Alive(hitPed)
                             && hitPed != Game.LocalPlayer.Character && hitPed != dog && hitPed.IsHuman)
                             best = hitPed;
                     }
@@ -189,7 +195,7 @@ namespace DELIB_K9
                     foreach (Entity entity in World.GetEntities(aim, 7f, GetEntitiesFlags.ConsiderAllPeds))
                     {
                         Ped ped = entity as Ped;
-                        if (ped == null || !ped.Exists() || ped.IsDead) continue;
+                        if (!SafePed.Alive(ped)) continue;
                         if (ped == Game.LocalPlayer.Character || ped == dog || !ped.IsHuman) continue;
                         float distance = ped.Position.DistanceTo(aim);
                         if (distance < bestDistance)
@@ -216,7 +222,8 @@ namespace DELIB_K9
         {
             KeepUnarmedAndUnaimed();
             _hovered = FindLookTarget();
-            if (_hovered != null && _hovered.Exists())
+            CacheLookMarker(_hovered);
+            if (SafePed.Valid(_hovered))
             {
                 string kind = (_hovered is Vehicle) ? "vehicle" : "person";
                 Game.DisplayHelp("DELIB K9: sniff this " + kind + ". ~b~ENTER~w~ to confirm, ~b~ESC~w~ to cancel. Do not aim a weapon.");
@@ -230,9 +237,9 @@ namespace DELIB_K9
         private static void ConfirmLookSniff()
         {
             Entity target = _hovered;
-            if (target == null || !target.Exists())
+            if (!SafePed.Valid(target))
                 target = FindLookTarget();
-            if (target == null || !target.Exists())
+            if (!SafePed.Valid(target))
             {
                 Game.DisplayNotification("~y~DELIB_K9~w~: look at a person or vehicle first (not police).");
                 return;
@@ -286,16 +293,16 @@ namespace DELIB_K9
         /// <summary>A sniffable ped or vehicle, or the vehicle a looked-at occupant is in. Never cops or police cars.</summary>
         private static Entity ResolveSniffEntity(Entity entity)
         {
-            if (entity == null || !entity.Exists()) return null;
+            if (!SafePed.Valid(entity)) return null;
             Ped ped = entity as Ped;
             if (ped != null)
             {
-                if (!ped.Exists() || ped == Game.LocalPlayer.Character || ped.IsDead || !ped.IsHuman) return null;
+                if (!SafePed.Alive(ped) || ped == Game.LocalPlayer.Character || !ped.IsHuman) return null;
                 if (ped.IsInAnyVehicle(false))
                 {
                     Vehicle ridden = null;
                     try { ridden = ped.CurrentVehicle; } catch { }
-                    if (ridden != null && ridden.Exists() && IsSniffableVehicle(ridden)) return ridden;
+                    if (SafePed.Valid(ridden) && IsSniffableVehicle(ridden)) return ridden;
                     return null;
                 }
                 if (PoliceCheck.IsPolice(ped)) return null;
@@ -308,7 +315,7 @@ namespace DELIB_K9
 
         private static bool IsSniffableVehicle(Vehicle vehicle)
         {
-            return vehicle != null && vehicle.Exists() && !PoliceCheck.IsPolice(vehicle);
+            return SafePed.Valid(vehicle) && !PoliceCheck.IsPolice(vehicle);
         }
 
         private static void HolsterPlayer()
@@ -362,6 +369,7 @@ namespace DELIB_K9
         private static void CleanupLookState()
         {
             HookRender(false);
+            _markerOn = false;
             if (!_disarmed) { _savedWeapon = 0; return; }
             _disarmed = false;
             try
@@ -389,23 +397,34 @@ namespace DELIB_K9
             }
         }
 
-        private static void RenderLookMarker(object sender, GraphicsEventArgs e)
+        private static void CacheLookMarker(Entity ent)
         {
-            if (_kind != TargetKind.LookSniff) return;
-            Entity ent = _hovered;
-            if (ent == null || !ent.Exists()) return;
+            _markerOn = false;
+            Vector3 pos;
+            if (!SafePed.TryPosition(ent, out pos)) return;
+            float height = (ent is Vehicle) ? 1.7f : 1.15f;
             try
             {
-                Vector3 pos = ent.Position;
-                float height = (ent is Vehicle) ? 1.7f : 1.15f;
-                try
-                {
-                    Vector3 min, max;
-                    NativeFunction.Natives.GET_MODEL_DIMENSIONS(ent.Model.Hash, out min, out max);
-                    height = Math.Max(0.7f, max.Z + 0.3f);
-                }
-                catch { }
-                // Chevron above the target, plus a soft cylinder at its feet.
+                Vector3 min, max;
+                NativeFunction.Natives.GET_MODEL_DIMENSIONS(ent.Model.Hash, out min, out max);
+                height = Math.Max(0.7f, max.Z + 0.3f);
+            }
+            catch { }
+            _markerPos = pos;
+            _markerHeight = height;
+            _markerOn = true;
+        }
+
+        [HandleProcessCorruptedStateExceptions]
+        [SecurityCritical]
+        private static void RenderLookMarker(object sender, GraphicsEventArgs e)
+        {
+            // Draw only from a cache filled on the game fiber — do not read Entity on the render thread.
+            if (_kind != TargetKind.LookSniff || !_markerOn) return;
+            try
+            {
+                Vector3 pos = _markerPos;
+                float height = _markerHeight;
                 NativeFunction.Natives.DRAW_MARKER(2, pos.X, pos.Y, pos.Z + height,
                     0f, 0f, 0f, 0f, 180f, 0f, 0.38f, 0.38f, 0.38f,
                     57, 130, 181, 230, true, true, 2, false, null, null, false);

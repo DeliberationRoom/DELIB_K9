@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Runtime.ExceptionServices;
+using System.Security;
 using System.Windows.Forms;
 using Rage;
 
@@ -130,7 +132,7 @@ namespace DELIB_K9
                 items.Add("Back");
                 return items;
             }
-            if (!K9Partner.IsEquipped)
+            if (!K9Partner.IsEquippedCached)
             {
                 items.Add("Equip Bite K9 - German Shepherd");
                 items.Add("Equip Drug K9 - Labrador");
@@ -237,6 +239,8 @@ namespace DELIB_K9
             return key == Keys.None ? "None" : key.ToString();
         }
 
+        [HandleProcessCorruptedStateExceptions]
+        [SecurityCritical]
         private static void Render(object sender, GraphicsEventArgs e)
         {
             if (!_open) return;
@@ -253,7 +257,7 @@ namespace DELIB_K9
                 g.DrawRectangle(new RectangleF(x, y, 5f, h), Color.FromArgb(255, 57, 130, 181));
 
                 g.DrawText("DELIB K9", "Arial", 22f, new PointF(x + 24f, y + 18f), Color.FromArgb(255, 240, 248, 255));
-                g.DrawText(K9Partner.IsEquipped
+                g.DrawText(K9Partner.IsEquippedCached
                     ? K9Partner.Type + " partner equipped"
                     : "No partner equipped", "Arial", 12f, new PointF(x + 24f, y + 48f),
                     Color.FromArgb(255, 140, 175, 205));
@@ -284,9 +288,13 @@ namespace DELIB_K9
                         new PointF(x + 28f, y + h - 66f), Color.FromArgb(255, 255, 210, 60));
                 }
             }
+            catch (AccessViolationException)
+            {
+                // A stale ped handle on the render thread must not take LSPDFR down.
+            }
             catch (Exception ex)
             {
-                Game.LogTrivial("[DELIB_K9] Menu render failed: " + ex);
+                Game.LogTrivial("[DELIB_K9] Menu render failed: " + ex.Message);
             }
         }
     }
