@@ -57,6 +57,26 @@ namespace DELIB_K9
             catch (Exception ex) { Log("SetPedAsArrested", ex); return false; }
         }
 
+        internal static bool IsPedGrabbed(Ped ped)
+        {
+            if (!IsLoaded() || ped == null || !ped.Exists()) return false;
+            try { return PrIsPedGrabbed(ped); }
+            catch (Exception ex) { Log("IsPedGrabbed", ex); return false; }
+        }
+
+        internal static bool IsPedStopped(Ped ped)
+        {
+            if (!IsLoaded() || ped == null || !ped.Exists()) return false;
+            try { return PrIsPedStopped(ped); }
+            catch (Exception ex) { Log("IsPedStopped", ex); return false; }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool PrIsPedGrabbed(Ped ped) { return PolicingRedefined.API.PedAPI.IsPedGrabbed(ped); }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool PrIsPedStopped(Ped ped) { return PolicingRedefined.API.PedAPI.IsPedStopped(ped); }
+
         internal static bool IsBackupPed(Ped ped)
         {
             if (!IsLoaded() || ped == null || !ped.Exists()) return false;
@@ -74,12 +94,8 @@ namespace DELIB_K9
                 try { return PrPedHasSniffable(ped, includeWeapons, out found); }
                 catch (Exception ex) { Log("PedSearchItems", ex); }
             }
-            // Without PR, fall back to LSPDFR's own contraband flag.
-            try
-            {
-                if (Functions.IsPedCarryingContraband(ped)) { found = "LSPDFR contraband"; return true; }
-            }
-            catch { }
+            // Without PR there is no item list to tell drugs from other contraband, and LSPDFR's
+            // IsPedCarryingContraband covers weapons and stolen goods too, so a drug dog can't use it.
             return false;
         }
 
@@ -111,7 +127,30 @@ namespace DELIB_K9
 
         internal static bool IsDrugText(string text)
         {
-            return !string.IsNullOrEmpty(text) && DrugWords.IsMatch(text);
+            return !string.IsNullOrEmpty(text) && DrugWords.IsMatch(text) && !NonDrugWords.IsMatch(text);
+        }
+
+        // Text that must never count as narcotics even if a drug word appears (e.g. "a knife and a weed grinder" stays
+        // a drug hit only through the item type; a weapon description never does).
+        private static readonly Regex NonDrugWords = new Regex(
+            @"\b(knuckles?|knife|knives|blade|baton|gun|handgun|pistol|rifle|long gun|firearm|revolver|shotgun|ammo|ammunition|" +
+            @"magazine|rounds|taser|stun|pepper spray|mace|machete|bat|explosive|grenade|weapon)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        /// <summary>
+        /// PR item classification by runtime type: PR's XML uses xsi:type Drug / Weapon / Firearm, deserialised into
+        /// item classes named after them. Weapon/Firearm types are never drugs; Drug types always are; untyped items
+        /// (plain SearchItem) count only when the text names a drug and no weapon.
+        /// </summary>
+        internal static bool IsDrugItem(object item, string text)
+        {
+            if (item == null) return false;
+            string typeName = item.GetType().Name;
+            if (typeName.IndexOf("Weapon", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                typeName.IndexOf("Firearm", StringComparison.OrdinalIgnoreCase) >= 0) return false;
+            if (typeName.IndexOf("Drug", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                typeName.IndexOf("Narcotic", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            return IsDrugText(text);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -140,15 +179,12 @@ namespace DELIB_K9
         {
             found = null;
             if (items == null) return false;
+            // Drug dog: alert on narcotics only. Weapons, firearms and other contraband (brass knuckles,
+            // stolen cards, burglary tools, cash...) never trigger an alert, whatever includeWeapons says.
             foreach (var item in items)
             {
                 if (item == null) continue;
-                if (includeWeapons && item is PolicingRedefined.Interaction.Assets.WeaponItem)
-                {
-                    found = item.Value;
-                    return true;
-                }
-                if (IsDrugText(item.Value))
+                if (IsDrugItem(item, item.Value))
                 {
                     found = item.Value;
                     return true;

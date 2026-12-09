@@ -76,6 +76,9 @@ namespace DELIB_K9
                 // Sniff is drug-dog only. AllowBiteDog is still read so Hanson's INI is not rewritten, but it is not honored.
                 if (AllowBiteDog)
                     Game.LogTrivial("[DELIB_K9] AllowBiteDog is true in the INI but sniff is drug-dog only; the setting is ignored.");
+                // Same for DetectWeapons: the drug dog alerts on narcotics only, never weapons or other contraband.
+                if (DetectWeapons)
+                    Game.LogTrivial("[DELIB_K9] DetectWeapons is true in the INI but the drug dog alerts on narcotics only; the setting is ignored.");
 
                 SendPickKey = ReadKey(ini, "Send", "SendPickKey", Keys.T, Keys.T);
                 RecallKey = ReadKey(ini, "Send", "RecallKey", Keys.None, Keys.None);

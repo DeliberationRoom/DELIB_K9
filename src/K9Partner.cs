@@ -218,6 +218,7 @@ namespace DELIB_K9
         {
             Ped protectedPed = _protectedTarget;
             _sendToken++;
+            EndCompliantHold();
             CancelTask();
             RestoreKillProtection(protectedPed);
             try { K9SendPicker.Cancel(); } catch { }
@@ -350,9 +351,10 @@ namespace DELIB_K9
             if (!IsEquipped || !target.Exists()) return;
 
             string found;
+            // Drug dog: narcotics only. Config.DetectWeapons is ignored (weapons never alert).
             bool hasContraband = ped != null
-                ? PRBridge.PedHasSniffableItems(ped, Config.DetectWeapons, out found)
-                : PRBridge.VehicleHasSniffableItems(vehicle, Config.DetectWeapons, out found);
+                ? PRBridge.PedHasSniffableItems(ped, false, out found)
+                : PRBridge.VehicleHasSniffableItems(vehicle, false, out found);
             bool falseAlert = !hasContraband && Rng.Next(100) < Config.FalseAlertPercent;
             bool alert = hasContraband || falseAlert;
 
@@ -498,13 +500,14 @@ namespace DELIB_K9
 
         /// <summary>
         /// Send: clear follow/stay, sprint straight to the chosen subject, engage, hold (suspect health is
-        /// kept above a floor so the bite is a hold, not a kill), then hand the held suspect to Policing
-        /// Redefined once the player is close. Stays on the suspect until Recall, arrest, or death.
+        /// kept above a floor so the bite is a hold, not a kill). Once the player is close the dog lets go and
+        /// the suspect stays prone/compliant (RunCompliantHold) until PR arrests or grabs them. No auto-arrest.
         /// </summary>
         private static void RunApprehend(Ped target, int token)
         {
             bool endedNaturally = false;
             bool protectedApplied = false;
+            bool handedToCompliant = false; // kill protection + prone pose pass to RunCompliantHold
             try
             {
                 if (!IsEquipped || !SafePed.Alive(target)) return;
@@ -592,7 +595,6 @@ namespace DELIB_K9
                 Game.DisplayNotification("~b~DELIB K9~w~: suspect held. Walk up to make the arrest, or Recall.");
 
                 int lastHandoff = 0;
-                bool refusedNotified = false;
                 while (IsEquipped && _biteTarget == target && SafePed.Valid(target))
                 {
                     ClampSuspectHealth(target);
@@ -623,35 +625,16 @@ namespace DELIB_K9
                         && unchecked(now - lastHandoff) >= 3000)
                     {
                         lastHandoff = now;
-                        // Drop our pose first so Policing Redefined can stand them up and arrest them.
-                        ReleaseSuspectPose(target);
-                        bool ok = PRBridge.SetPedAsArrested(target);
-                        if (ok)
-                        {
-                            int waitUntil = Environment.TickCount + 600;
-                            while (Environment.TickCount < waitUntil)
-                            {
-                                ClampSuspectHealth(target);
-                                GameFiber.Yield();
-                            }
-                            ok = SafePed.Valid(target) && (PRBridge.IsPedArrested(target) || Functions.IsPedArrested(target));
-                        }
-                        Game.LogTrivial("[DELIB_K9] send: handoff to PR handle=" + target.Handle + " accepted=" + ok
-                            + " playerDist=" + player.DistanceTo(target).ToString("0.0")
+                        // No auto-arrest any more (was PR SetPedAsArrested here). The dog lets go and the suspect
+                        // stays down, compliant and kill-protected (RunCompliantHold) until Policing Redefined
+                        // reports them arrested or grabbed, or the officer walks 30+ m away.
+                        Game.LogTrivial("[DELIB_K9] send: officer arrived (playerDist=" + player.DistanceTo(target).ToString("0.0")
+                            + "); dog releases, suspect stays prone and compliant until PR arrest/grab. handle=" + target.Handle
                             + " " + PedHealth(target));
-                        if (ok)
-                        {
-                            Game.DisplayNotification("~g~DELIB K9~w~: handed the suspect to Policing Redefined (arrested). Partner released.");
-                            endedNaturally = true;
-                            break;
-                        }
-                        // Handoff refused: put them back in the prone pose and keep holding.
-                        KeepSuspectProne(target);
-                        if (!refusedNotified)
-                        {
-                            refusedNotified = true;
-                            Game.DisplayNotification("~y~DELIB K9~w~: Policing Redefined refused the handoff. Holding until Recall.");
-                        }
+                        Game.DisplayNotification("~b~DELIB K9~w~: suspect is down and compliant. Arrest them with Policing Redefined. Partner released.");
+                        handedToCompliant = true;
+                        endedNaturally = true;
+                        break;
                     }
                     GameFiber.Yield();
                 }
@@ -664,11 +647,12 @@ namespace DELIB_K9
             finally
             {
                 // Stop the dog first, then drop protection, so a leftover melee hit cannot land on an unprotected ped.
+                bool compliant = handedToCompliant && token == _sendToken && SafePed.Alive(target);
                 if (token == _sendToken)
                 {
                     _busy = false;
                     _sendActive = false;
-                    ReleaseSuspectPose(target);
+                    if (!compliant) ReleaseSuspectPose(target);
                     ClearHate();
                     if (IsEquipped && _biteTarget == target)
                     {
@@ -681,7 +665,144 @@ namespace DELIB_K9
                 }
                 else
                     ReleaseSuspectPose(target);
-                if (protectedApplied) RestoreKillProtection(target);
+                if (compliant && protectedApplied) StartCompliantHold(target);
+                else if (protectedApplied) RestoreKillProtection(target);
+            }
+        }
+
+        // ---------------- Post-takedown compliant hold (no auto-arrest) ----------------
+        private const float CompliantReleaseDistance = 30f; // officer walks this far away => let the suspect go
+        private static int _compliantToken;
+        private static Ped _compliantTarget;
+
+        /// <summary>Takes over the Send's kill protection (one melee-modifier depth unit) and prone pose.</summary>
+        private static void StartCompliantHold(Ped target)
+        {
+            int token = ++_compliantToken;
+            _compliantTarget = target;
+            GameFiber.StartNew(delegate { RunCompliantHold(target, token); }, "DELIB_K9 compliant hold");
+        }
+
+        /// <summary>Ends any compliant hold (Remove / unload). The fiber restores protection and pose itself.</summary>
+        internal static void EndCompliantHold()
+        {
+            _compliantToken++;
+        }
+
+        private static bool PrHasTakenOver(Ped target)
+        {
+            bool taken = false;
+            try { taken = Functions.IsPedArrested(target) || Functions.IsPedGettingArrested(target) || Functions.IsPedBeingGrabbed(target); } catch { }
+            return taken || PRBridge.IsPedArrested(target) || PRBridge.IsPedGrabbed(target);
+        }
+
+        /// <summary>
+        /// Suspect stays prone and compliant (no flee, no ragdoll, kill protection kept) after the dog lets go.
+        /// Ends when PR/LSPDFR reports them arrested, being arrested or grabbed (PR then owns the ped: we only
+        /// drop our flags, we never clear PR's tasks), when the officer is 30+ m away (suspect released),
+        /// when the suspect dies or despawns, when a new Send takes this ped, or on Remove.
+        /// While PR has the ped stopped we pause the prone re-assert so PR's own stop/arrest anims can play.
+        /// </summary>
+        private static void RunCompliantHold(Ped target, int token)
+        {
+            string reason = "unknown";
+            bool restoreFlagsAndPose = true;  // false when PR took over (don't clear PR's tasks)
+            bool newSendTookOver = false;
+            try
+            {
+                int lostSince = 0;
+                while (true)
+                {
+                    if (token != _compliantToken) { reason = "hold cancelled"; break; }
+                    if (!SafePed.Valid(target)) { reason = "suspect gone"; restoreFlagsAndPose = false; break; }
+                    if (!SafePed.Alive(target)) { reason = "suspect dead"; break; }
+                    if (_biteTarget == target && _sendActive) { reason = "new Send on the same suspect"; newSendTookOver = true; break; }
+                    if (PrHasTakenOver(target)) { reason = "Policing Redefined arrested/grabbed the suspect"; restoreFlagsAndPose = false; break; }
+
+                    Ped player = Game.LocalPlayer.Character;
+                    if (player == null || !SafePed.Valid(player) || !SafePed.Alive(player)) { reason = "officer down or gone"; break; }
+                    float dist = player.DistanceTo(target);
+                    if (dist >= CompliantReleaseDistance)
+                    {
+                        reason = "officer walked away (" + dist.ToString("0.0") + " m)";
+                        Game.DisplayNotification("~y~DELIB K9~w~: you walked away; the suspect is no longer held.");
+                        break;
+                    }
+
+                    ClampSuspectHealth(target);
+                    bool prStopped = PRBridge.IsPedStopped(target);
+                    if (prStopped || IsPlaying(target, _proneDict, ProneClip))
+                    {
+                        lostSince = 0;
+                    }
+                    else
+                    {
+                        // Pose lost and PR doesn't own the ped: give PR ~1.5 s to flag an arrest/grab, then put them back down.
+                        int now = Environment.TickCount;
+                        if (lostSince == 0) lostSince = now;
+                        else if (unchecked(now - lostSince) >= 1500)
+                        {
+                            KeepSuspectProne(target);
+                            lostSince = 0;
+                        }
+                    }
+                    if (!prStopped)
+                    {
+                        try { NativeFunction.Natives.SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(target, true); } catch { }
+                        try { NativeFunction.Natives.SET_PED_FLEE_ATTRIBUTES(target, 0, false); } catch { }
+                    }
+                    GameFiber.Sleep(100);
+                }
+            }
+            catch (System.Threading.ThreadAbortException) { reason = "fiber aborted"; }
+            catch (Exception ex) { reason = "error: " + ex.Message; }
+            finally
+            {
+                if (_compliantTarget == target && token == _compliantToken) _compliantTarget = null;
+                if (newSendTookOver)
+                {
+                    // The new Send applied its own protection (and depth unit); only give back ours.
+                    if (_meleeModDepth > 0) _meleeModDepth--;
+                }
+                else
+                {
+                    if (SafePed.Valid(target))
+                    {
+                        if (restoreFlagsAndPose) ReleaseSuspectPose(target);
+                        else
+                        {
+                            // PR owns the ped now: drop only our flags, keep PR's tasks/anims.
+                            try { NativeFunction.Natives.SET_PED_CAN_RAGDOLL(target, true); } catch { }
+                            try { NativeFunction.Natives.SET_PED_KEEP_TASK(target, false); } catch { }
+                            if (_poseTarget == target) _poseTarget = null;
+                        }
+                    }
+                    RestoreCompliantProtection(target);
+                }
+                Game.LogTrivial("[DELIB_K9] compliant hold ended: " + reason + ". " + PedHealth(target));
+            }
+        }
+
+        /// <summary>Like RestoreKillProtection, but always returns this hold's own melee-modifier depth unit.</summary>
+        private static void RestoreCompliantProtection(Ped target)
+        {
+            try
+            {
+                if (SafePed.Valid(target))
+                {
+                    try { NativeFunction.Natives.SET_ENTITY_INVINCIBLE(target, false); } catch { }
+                    try { NativeFunction.Natives.SET_ENTITY_CAN_BE_DAMAGED(target, true); } catch { }
+                    try { NativeFunction.Natives.SET_ENTITY_PROOFS(target, false, false, false, false, false, false, false, false); } catch { }
+                    try { NativeFunction.Natives.SET_PED_SUFFERS_CRITICAL_HITS(target, true); } catch { }
+                }
+            }
+            catch { }
+            if (_protectedTarget == target) _protectedTarget = null;
+            if (_meleeModDepth > 0) _meleeModDepth--;
+            if (_meleeModDepth <= 0)
+            {
+                _meleeModDepth = 0;
+                try { NativeFunction.Natives.SET_AI_MELEE_WEAPON_DAMAGE_MODIFIER(1.0f); } catch { }
             }
         }
 
@@ -955,7 +1076,9 @@ namespace DELIB_K9
                 try { model = target.Model.Name; } catch { }
                 desc = "handle=" + target.Handle + " model=" + model + " dist=" + _partner.DistanceTo(target).ToString("0.0");
             }
-            ReleaseSuspectPose(target);
+            // Only the suspect of an active Send is let go; a post-takedown compliant hold (dog already
+            // released) is not touched by Recall (pass null would release the last posed ped).
+            if (target != null) ReleaseSuspectPose(target);
             RestoreKillProtection(target);
             _sendToken++;           // an aborted send fiber must not touch state after this
             _sendActive = false;

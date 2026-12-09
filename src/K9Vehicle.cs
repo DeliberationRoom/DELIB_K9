@@ -43,6 +43,20 @@ namespace DELIB_K9
             ExitVehicle();
         }
 
+        /// <summary>
+        /// The dog only rides in police / emergency units: GTA's police flag or vehicle class 18 (Emergency).
+        /// Stricter than PoliceCheck.IsPoliceVehicle, which also accepts model-name guesses.
+        /// </summary>
+        internal static bool IsK9CapableVehicle(Vehicle v)
+        {
+            if (v == null || !v.Exists()) return false;
+            try { if (v.IsPoliceVehicle) return true; } catch { }
+            try { return NativeFunction.Natives.GET_VEHICLE_CLASS<int>(v) == 18; }
+            catch { return false; }
+        }
+
+        private const string NoPoliceVehicleText = "no police or emergency vehicle nearby.";
+
         private static bool IsUnsuitableVehicle(Vehicle v)
         {
             try
@@ -81,7 +95,7 @@ namespace DELIB_K9
             Vehicle preferred = null;
             try { preferred = player.CurrentVehicle ?? player.LastVehicle; } catch { }
             if (preferred != null && preferred.Exists() && !preferred.IsDead &&
-                PoliceCheck.IsPoliceVehicle(preferred) && !IsUnsuitableVehicle(preferred) &&
+                IsK9CapableVehicle(preferred) && !IsUnsuitableVehicle(preferred) &&
                 FindSeat(preferred) != -2 && preferred.Position.DistanceTo(origin) <= range)
                 return preferred;
 
@@ -90,7 +104,7 @@ namespace DELIB_K9
             foreach (Entity e in World.GetEntities(origin, range, GetEntitiesFlags.ConsiderAllVehicles))
             {
                 Vehicle v = e as Vehicle;
-                if (v == null || !v.Exists() || v.IsDead || !PoliceCheck.IsPoliceVehicle(v) || IsUnsuitableVehicle(v)) continue;
+                if (v == null || !v.Exists() || v.IsDead || !IsK9CapableVehicle(v) || IsUnsuitableVehicle(v)) continue;
                 if (FindSeat(v) == -2) continue;
                 float dist = v.Position.DistanceTo(origin);
                 if (dist < bestDist) { bestDist = dist; best = v; }
@@ -105,7 +119,8 @@ namespace DELIB_K9
             if (IsBusy) { reason = "the dog is busy."; return false; }
             if (IsInVehicle) { reason = "the dog is already in a vehicle."; return false; }
             if (_biteTarget != null && _biteTarget.Exists()) { reason = "the dog is on a bite. Release it first."; return false; }
-            if (v == null || !v.Exists() || v.IsDead) { reason = "no usable vehicle."; return false; }
+            if (v == null || !v.Exists() || v.IsDead) { reason = NoPoliceVehicleText; return false; }
+            if (!IsK9CapableVehicle(v)) { reason = "the dog only rides in police or emergency vehicles."; return false; }
             if (IsUnsuitableVehicle(v)) { reason = "the dog can't ride in that vehicle."; return false; }
             if (FindSeat(v) == -2) { reason = "no free seat for the dog."; return false; }
             if (_partner.DistanceTo(v) > Config.MaxDogDistance) { reason = "the dog is too far from the vehicle."; return false; }
