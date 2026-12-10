@@ -151,7 +151,7 @@ namespace DELIB_K9
         /// <summary>STUB. Will send the dog to follow the scent trail to a hidden suspect (target may be null = auto).</summary>
         public static bool TrackSuspect(Ped target)
         {
-            Game.DisplayNotification("~b~DELIB K9~w~: Track is coming soon.");
+            K9Ui.Notify(K9Ui.Tone.Info, "Track is coming soon.");
             return false;
         }
 
@@ -160,10 +160,10 @@ namespace DELIB_K9
         {
             try
             {
-                if (!K9Partner.IsEquipped) { Game.DisplayNotification("~y~DELIB_K9~w~: no K9 deployed."); return false; }
+                if (!K9Partner.IsEquipped) { K9Ui.Notify(K9Ui.Tone.Warn, "no K9 deployed."); return false; }
                 if (K9Partner.Type != DogType.Bite)
                 {
-                    Game.DisplayNotification("~y~DELIB_K9~w~: Send is only for the German Shepherd bite K9.");
+                    K9Ui.Notify(K9Ui.Tone.Warn, "Send is only for a Bite K9.");
                     return false;
                 }
                 if (target != null)
@@ -196,12 +196,12 @@ namespace DELIB_K9
                 if (player == null || !player.Exists()) return false;
                 if (!K9Partner.IsEquipped)
                 {
-                    Game.DisplayNotification("~y~DELIB_K9~w~: no K9 deployed.");
+                    K9Ui.Notify(K9Ui.Tone.Warn, "no K9 deployed.");
                     return false;
                 }
                 if (K9Partner.Type != DogType.Drug)
                 {
-                    Game.DisplayNotification("~y~DELIB_K9~w~: sniff is only available with the Labrador drug K9.");
+                    K9Ui.Notify(K9Ui.Tone.Warn, "sniff needs a Sniff (drug) K9.");
                     return false;
                 }
                 if (range < 3f) range = 3f;
@@ -219,7 +219,7 @@ namespace DELIB_K9
                 }
                 if (best == null)
                 {
-                    Game.DisplayNotification("~y~DELIB_K9~w~: nothing valid to sniff nearby (or the K9 is too far / busy).");
+                    K9Ui.Notify(K9Ui.Tone.Warn, "nothing valid to sniff nearby (or the K9 is too far / busy).");
                     return false;
                 }
                 Ped ped = best as Ped;
@@ -255,12 +255,12 @@ namespace DELIB_K9
             {
                 if (!K9Partner.IsEquipped)
                 {
-                    Game.DisplayNotification("~y~DELIB_K9~w~: no K9 deployed.");
+                    K9Ui.Notify(K9Ui.Tone.Warn, "no K9 deployed.");
                     return false;
                 }
                 if (K9Partner.Type != DogType.Drug)
                 {
-                    Game.DisplayNotification("~y~DELIB_K9~w~: sniff is only available with the Labrador drug K9.");
+                    K9Ui.Notify(K9Ui.Tone.Warn, "sniff needs a Sniff (drug) K9.");
                     return false;
                 }
                 K9Targeting.BeginLookSniff();

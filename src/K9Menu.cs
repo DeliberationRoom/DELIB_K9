@@ -134,8 +134,13 @@ namespace DELIB_K9
             }
             if (!K9Partner.IsEquippedCached)
             {
-                items.Add("Equip Bite K9 - German Shepherd");
-                items.Add("Equip Drug K9 - Labrador");
+                if (CareerService.HasDog)
+                    items.Add("Deploy " + CareerService.Current.Name + " (" + CareerService.Current.Specialty + ", L" + CareerService.Level + ")");
+                else
+                {
+                    items.Add("Equip Bite K9 - German Shepherd");
+                    items.Add("Equip Drug K9 - Labrador");
+                }
             }
             else
             {
@@ -157,6 +162,7 @@ namespace DELIB_K9
             }
             items.Add("Drug Indicator: " + Config.DrugIndicator);
             items.Add("Keybind Settings");
+            items.Add("Open Tablet (" + Config.TabletKey + ")");
             items.Add("Close");
             return items;
         }
@@ -179,6 +185,8 @@ namespace DELIB_K9
                 }
                 return;
             }
+            if (item.StartsWith("Deploy ")) { K9Partner.Equip(CareerService.CareerDogType); CloseFromMenu(); return; }
+            if (item.StartsWith("Open Tablet")) { CloseFromMenu(); Tablet.OpenTo(null); return; }
             if (item.StartsWith("Equip Bite")) { K9Partner.Equip(DogType.Bite); CloseFromMenu(); return; }
             if (item.StartsWith("Equip Drug")) { K9Partner.Equip(DogType.Drug); CloseFromMenu(); return; }
             if (item == "Follow") { K9Partner.DELIB_K9_Follow(); CloseFromMenu(); return; }
@@ -231,7 +239,7 @@ namespace DELIB_K9
                 case "Release": Config.ReleaseKey = key; break;
                 case "Remove": Config.RemoveKey = key; break;
             }
-            Game.DisplayNotification("~b~DELIB_K9~w~ " + command + " key set to " + key);
+            K9Ui.Notify(K9Ui.Tone.Info, command + " key set to " + key);
         }
 
         private static string KeyName(Keys key)
@@ -248,44 +256,46 @@ namespace DELIB_K9
             try
             {
                 var res = Game.Resolution;
-                float w = Math.Min(430f, res.Width * 0.34f);
-                float h = 470f;
-                float x = res.Width - w - 26f;
-                float y = 70f;
-                var g = e.Graphics;
-                g.DrawRectangle(new RectangleF(x, y, w, h), Color.FromArgb(238, 8, 18, 28));
-                g.DrawRectangle(new RectangleF(x, y, 5f, h), Color.FromArgb(255, 57, 130, 181));
-
-                g.DrawText("DELIB K9", "Arial", 22f, new PointF(x + 24f, y + 18f), Color.FromArgb(255, 240, 248, 255));
-                g.DrawText(K9Partner.IsEquippedCached
-                    ? K9Partner.Type + " partner equipped"
-                    : "No partner equipped", "Arial", 12f, new PointF(x + 24f, y + 48f),
-                    Color.FromArgb(255, 140, 175, 205));
-
+                float sc = res.Height / 1080f;
                 List<string> items = Items();
-                float rowY = y + 82f;
+                float w = Math.Min(430f * sc, res.Width * 0.34f);
+                float rowH = 34f * sc;
+                float h = 96f * sc + items.Count * rowH + 46f * sc;
+                float x = res.Width - w - 26f * sc;
+                float y = 70f * sc;
+                var g = e.Graphics;
+                K9Ui.Rect(g, x - 5f * sc, y - 5f * sc, w + 10f * sc, h + 10f * sc, K9Ui.Frame);
+                K9Ui.Rect(g, x, y, w, h, K9Ui.Panel);
+                K9Ui.Rect(g, x, y, w, 4f * sc, K9Ui.Gold);
+
+                K9Ui.Icon(g, "paw", "", x + 30f * sc, y + 34f * sc, 0.8f * sc, K9Ui.Gold, K9Ui.Panel);
+                K9Ui.Txt(g, "K9 UNIT", 20f * sc, x + 52f * sc, y + 18f * sc, K9Ui.Text);
+                string sub = K9Partner.IsEquippedCached
+                    ? (K9Partner.IsCareerDog ? CareerService.Current.Name + "  |  Level " + CareerService.Level : K9Partner.Type + " partner equipped")
+                    : (CareerService.HasDog ? CareerService.Current.Name + " in kennel" : "No partner equipped");
+                K9Ui.Txt(g, sub, 12f * sc, x + 52f * sc, y + 48f * sc, K9Ui.Muted);
+                K9Ui.Rect(g, x, y + 76f * sc, w, 1.5f * sc, K9Ui.Line);
+
+                float rowY = y + 86f * sc;
                 for (int i = 0; i < items.Count; i++)
                 {
                     bool selected = i == _selected;
-                    if (selected)
-                        g.DrawRectangle(new RectangleF(x + 16f, rowY - 4f, w - 32f, 34f),
-                            Color.FromArgb(255, 28, 65, 92));
-                    g.DrawText((selected ? "> " : "  ") + items[i], "Arial", 14f,
-                        new PointF(x + 24f, rowY), selected
-                            ? Color.FromArgb(255, 255, 255, 255)
-                            : Color.FromArgb(255, 190, 210, 224));
-                    rowY += 36f;
+                    K9Ui.Rect(g, x + 14f * sc, rowY, w - 28f * sc, rowH - 4f * sc, selected ? K9Ui.Gold : K9Ui.Tile);
+                    K9Ui.Txt(g, items[i], 14f * sc, x + 26f * sc, rowY + 6f * sc, selected ? K9Ui.Ink : K9Ui.Text);
+                    rowY += rowH;
                 }
 
-                g.DrawText("UP/DOWN Navigate   ENTER Select   ESC Close", "Arial", 11f,
-                    new PointF(x + 24f, y + h - 30f), Color.FromArgb(255, 120, 150, 170));
+                K9Ui.Rect(g, x, y + h - 40f * sc, w, 1.5f * sc, K9Ui.Line);
+                float hx = x + 18f * sc, hy = y + h - 26f * sc;
+                hx = K9Ui.KeyHint(g, "Up/Down", "Move", hx, hy, sc);
+                hx = K9Ui.KeyHint(g, "Enter", "Select", hx, hy, sc);
+                K9Ui.KeyHint(g, "Esc", "Close", hx, hy, sc);
 
                 if (_keyCapture)
                 {
-                    g.DrawRectangle(new RectangleF(x + 18f, y + h - 76f, w - 36f, 38f),
-                        Color.FromArgb(255, 0, 0, 0));
-                    g.DrawText("Press a letter, number, End or F13-F24 for " + (_captureCommand ?? "command"), "Arial", 14f,
-                        new PointF(x + 28f, y + h - 66f), Color.FromArgb(255, 255, 210, 60));
+                    K9Ui.Rect(g, x + 14f * sc, y + h - 84f * sc, w - 28f * sc, 38f * sc, K9Ui.Ink);
+                    K9Ui.Txt(g, "Press a letter, number, End or F13-F24 for " + (_captureCommand ?? "command"), 13f * sc,
+                        x + 24f * sc, y + h - 74f * sc, K9Ui.Gold);
                 }
             }
             catch (AccessViolationException)

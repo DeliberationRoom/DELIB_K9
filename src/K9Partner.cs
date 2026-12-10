@@ -5,6 +5,7 @@ using LSPD_First_Response.Mod.API;
 using Rage;
 using Rage.Attributes;
 using Rage.Native;
+using DELIB_K9.Core;
 
 namespace DELIB_K9
 {
@@ -51,6 +52,13 @@ namespace DELIB_K9
         private static readonly Random Rng = new Random();
         private static volatile bool _equippedCached;
         private static volatile bool _sendActive;
+        private static volatile bool _careerDog;
+
+        /// <summary>True when the dog out now is the tablet career dog (levels and the service record apply).</summary>
+        internal static bool IsCareerDog
+        {
+            get { return _careerDog && _equippedCached; }
+        }
 
         /// <summary>Safe for the render thread: only a cached flag, no native ped reads.</summary>
         internal static bool IsEquippedCached
@@ -115,7 +123,7 @@ namespace DELIB_K9
             {
                 // Stay seated until an explicit Exit/Unload. Remember Follow for after unload.
                 _mode = PartnerMode.Following;
-                Game.DisplayNotification("~b~DELIB K9~w~: still in the vehicle. It will follow when you unload it.");
+                K9Ui.Notify(K9Ui.Tone.Info, "still in the vehicle. It will follow when you unload it.");
                 return;
             }
             CancelTask();
@@ -123,7 +131,7 @@ namespace DELIB_K9
             _mode = PartnerMode.Following;
             ResetFollowState();
             _partner.Tasks.ClearImmediately();
-            Game.DisplayNotification("~b~DELIB K9~w~: Following.");
+            K9Ui.Notify(K9Ui.Tone.Info, "Following.");
         }
 
         [ConsoleCommand("Makes the DELIB_K9 partner stay at the current position.")]
@@ -133,7 +141,7 @@ namespace DELIB_K9
             if (IsInVehicle)
             {
                 _mode = PartnerMode.Staying;
-                Game.DisplayNotification("~b~DELIB K9~w~: staying in the vehicle.");
+                K9Ui.Notify(K9Ui.Tone.Info, "staying in the vehicle.");
                 return;
             }
             CancelTask();
@@ -143,7 +151,7 @@ namespace DELIB_K9
             _stayPosition = _partner.Position;
             _partner.Tasks.ClearImmediately();
             try { NativeFunction.Natives.TASK_STAND_STILL(_partner, -1); } catch { }
-            Game.DisplayNotification("~b~DELIB K9~w~: Staying.");
+            K9Ui.Notify(K9Ui.Tone.Info, "Staying.");
         }
 
         [ConsoleCommand("Releases the currently bitten suspect.")]
@@ -154,7 +162,7 @@ namespace DELIB_K9
             _partner.Tasks.ClearImmediately();
             _mode = PartnerMode.Following;
             ResetFollowState();
-            Game.DisplayNotification("~b~DELIB K9~w~ released. The suspect may move away.");
+            K9Ui.Notify(K9Ui.Tone.Info, "released. The suspect may move away.");
         }
 
         [ConsoleCommand("Shows the DELIB_K9 partner status.")]
@@ -174,16 +182,20 @@ namespace DELIB_K9
             }
             if (IsEquipped)
             {
-                Game.DisplayNotification("~y~DELIB_K9~w~ already has one partner equipped.");
+                K9Ui.Notify(K9Ui.Tone.Warn, "already has one partner equipped.");
                 return;
             }
             // Clean up a dead or stale partner before spawning a new one.
             Remove();
 
-            var model = new Model(type == DogType.Bite ? "a_c_shepherd" : "a_c_retriever");
+            // The career dog (created in the tablet) uses its breed model when its specialty matches.
+            bool career = CareerService.HasDog && CareerService.CareerDogType == type;
+            string modelName = type == DogType.Bite ? "a_c_shepherd" : "a_c_retriever";
+            if (career) modelName = CareerRules.ModelForBreed(CareerService.Current.Breed);
+            var model = new Model(modelName);
             if (!model.IsValid)
             {
-                Game.DisplayNotification("~r~DELIB_K9~w~: dog model is not available.");
+                K9Ui.Notify(K9Ui.Tone.Alert, "dog model is not available.");
                 return;
             }
             model.LoadAndWait();
@@ -197,6 +209,7 @@ namespace DELIB_K9
             }
             _partner.IsPersistent = true;
             _dogType = type;
+            _careerDog = career;
             _mode = PartnerMode.Following;
             _biteTarget = null;
             ResetFollowState();
@@ -209,9 +222,14 @@ namespace DELIB_K9
             Fibers.SafeAbort(ref _fiber);
             RefreshEquippedCache();
             _fiber = GameFiber.StartNew(UpdateLoop, "DELIB_K9 partner");
-            Game.DisplayNotification(type == DogType.Bite
-                ? "~b~DELIB_K9~w~: German Shepherd bite K9 equipped."
-                : "~b~DELIB_K9~w~: Labrador drug K9 equipped.");
+            if (career)
+            {
+                CareerService.OnDeployed();
+                K9Ui.Notify(K9Ui.Tone.Info, CareerService.Current.Name + " deployed (" + CareerService.Current.Breed + ", " +
+                    CareerService.Current.Specialty + ", level " + CareerService.Level + ").");
+            }
+            else
+                K9Ui.Notify(K9Ui.Tone.Info, type == DogType.Bite ? "German Shepherd bite K9 equipped." : "Labrador drug K9 equipped.");
         }
 
         internal static void Remove()
@@ -234,6 +252,7 @@ namespace DELIB_K9
             _partner = null;
             _sendActive = false;
             _equippedCached = false;
+            _careerDog = false;
             _mode = PartnerMode.Following;
             ClearHate();
             ClearVehicleState();
@@ -254,7 +273,7 @@ namespace DELIB_K9
             if (!IsEquipped) return;
             if (_dogType != DogType.Drug)
             {
-                Game.DisplayNotification("~y~DELIB_K9~w~: equip the Labrador drug K9 for searches.");
+                K9Ui.Notify(K9Ui.Tone.Warn, "deploy a Sniff (drug) K9 for searches.");
                 return;
             }
             BeginSniff(target, true);
@@ -267,33 +286,33 @@ namespace DELIB_K9
         {
             if (!IsEquipped)
             {
-                Game.DisplayNotification("~y~DELIB K9~w~: no K9 partner deployed.");
+                K9Ui.Notify(K9Ui.Tone.Warn, "no K9 partner deployed.");
                 return false;
             }
             if (_dogType != DogType.Drug)
             {
-                Game.DisplayNotification("~y~DELIB K9~w~: sniff is only available with the Labrador drug K9.");
+                K9Ui.Notify(K9Ui.Tone.Warn, "sniff needs a Sniff (drug) K9.");
                 return false;
             }
             if (IsBusy)
             {
-                Game.DisplayNotification("~y~DELIB K9~w~: the dog is already busy.");
+                K9Ui.Notify(K9Ui.Tone.Warn, "the dog is already busy.");
                 return false;
             }
             if (IsInVehicle)
             {
-                Game.DisplayNotification("~y~DELIB K9~w~: let the dog out of the vehicle first.");
+                K9Ui.Notify(K9Ui.Tone.Warn, "let the dog out of the vehicle first.");
                 return false;
             }
             if (target == null || !target.Exists()) return false;
             if (PoliceCheck.IsPolice(target))
             {
-                Game.DisplayNotification("~y~DELIB K9~w~: won't sniff police officers or police vehicles.");
+                K9Ui.Notify(K9Ui.Tone.Warn, "won't sniff police officers or police vehicles.");
                 return false;
             }
             if (_partner.DistanceTo(target) > Config.MaxDogDistance)
             {
-                Game.DisplayNotification("~y~DELIB K9~w~: the dog is too far away. Bring it closer first.");
+                K9Ui.Notify(K9Ui.Tone.Warn, "the dog is too far away. Bring it closer first.");
                 return false;
             }
 
@@ -322,18 +341,19 @@ namespace DELIB_K9
             Vehicle vehicle = target as Vehicle;
             string kind = ped != null ? "person" : "vehicle";
             _partner.Tasks.ClearImmediately();
-            Game.DisplayNotification("~b~DELIB K9~w~: sniffing the " + kind + "...");
+            K9Ui.Notify(K9Ui.Tone.Info, "sniffing the " + kind + "...");
 
             if (ped != null)
             {
                 if (!GoToEntity(ped, 1.2f, 15000))
                 {
-                    Game.DisplayNotification("~y~DELIB K9~w~: the dog couldn't reach the person.");
+                    K9Ui.Notify(K9Ui.Tone.Warn, "the dog couldn't reach the person.");
                     return;
                 }
                 try { NativeFunction.Natives.TASK_TURN_PED_TO_FACE_ENTITY(_partner, ped, 1000); } catch { }
-                GameFiber.Sleep(800);
-                PlaySniff(2500);
+                double f = CareerService.SniffTimeFactor;   // career sniff dog: faster with level (1.0 -> 0.6)
+                GameFiber.Sleep((int)(800 * f));
+                PlaySniff((int)(2500 * f));
             }
             else if (vehicle != null)
             {
@@ -342,8 +362,9 @@ namespace DELIB_K9
                     if (!vehicle.Exists() || !IsEquipped) return;
                     GoToCoord(point, 0.6f, 9000);
                     try { NativeFunction.Natives.TASK_TURN_PED_TO_FACE_ENTITY(_partner, vehicle, 700); } catch { }
-                    GameFiber.Sleep(500);
-                    PlaySniff(1300);
+                    double f = CareerService.SniffTimeFactor;
+                    GameFiber.Sleep((int)(500 * f));
+                    PlaySniff((int)(1300 * f));
                 }
             }
             else return;
@@ -355,21 +376,37 @@ namespace DELIB_K9
             bool hasContraband = ped != null
                 ? PRBridge.PedHasSniffableItems(ped, false, out found)
                 : PRBridge.VehicleHasSniffableItems(vehicle, false, out found);
-            bool falseAlert = !hasContraband && Rng.Next(100) < Config.FalseAlertPercent;
-            bool alert = hasContraband || falseAlert;
+            bool career = IsCareerDog;
+            bool falseAlert;
+            bool alert;
+            if (career)
+            {
+                // Career sniff dog: detection of narcotics that are REALLY present scales 75% -> 100% with level.
+                // Never a false positive, and the sniff range is unchanged.
+                falseAlert = false;
+                alert = CareerRules.SniffAlerts(hasContraband, CareerService.Level, Rng.NextDouble());
+                CareerService.OnSniff();
+            }
+            else
+            {
+                falseAlert = !hasContraband && Rng.Next(100) < Config.FalseAlertPercent;
+                alert = hasContraband || falseAlert;
+            }
 
             Game.LogTrivial("[DELIB_K9] Sniff " + kind + ": contraband=" + hasContraband +
-                (hasContraband ? " (" + found + ")" : "") + ", falseAlert=" + falseAlert);
+                (hasContraband ? " (" + found + ")" : "") + ", falseAlert=" + falseAlert + ", alert=" + alert +
+                (career ? ", career L" + CareerService.Level : ""));
+            if (career && alert && hasContraband) CareerService.OnFind();
 
             if (alert)
             {
                 Indicate();
-                Game.DisplayNotification("~r~DELIB K9 ALERT~w~: the dog gave a positive indication on the " + kind + ". Search it.");
+                K9Ui.Notify(K9Ui.Tone.Alert, "the dog gave a positive indication on the " + kind + ". Search it.");
                 if (Config.AlertSitSeconds > 0) GameFiber.Sleep(Config.AlertSitSeconds * 1000);
             }
             else
             {
-                Game.DisplayNotification("~b~DELIB K9~w~: no indication on the " + kind + ".");
+                K9Ui.Notify(K9Ui.Tone.Info, "no indication on the " + kind + ".");
             }
             if (IsEquipped) _partner.Tasks.ClearImmediately();
         }
@@ -463,22 +500,22 @@ namespace DELIB_K9
             if (!IsEquipped) return;
             if (_dogType != DogType.Bite)
             {
-                Game.DisplayNotification("~y~DELIB_K9~w~: equip the German Shepherd bite K9.");
+                K9Ui.Notify(K9Ui.Tone.Warn, "deploy a Bite K9.");
                 return;
             }
             if (!SafePed.Alive(target))
             {
-                Game.DisplayNotification("~y~DELIB_K9~w~: no valid suspect targeted.");
+                K9Ui.Notify(K9Ui.Tone.Warn, "no valid suspect targeted.");
                 return;
             }
             if (target == Game.LocalPlayer.Character || target == _partner)
             {
-                Game.DisplayNotification("~y~DELIB_K9~w~: cannot target the player or the K9.");
+                K9Ui.Notify(K9Ui.Tone.Warn, "cannot target the player or the K9.");
                 return;
             }
             if (IsInVehicle)
             {
-                Game.DisplayNotification("~y~DELIB K9~w~: let the dog out of the vehicle first.");
+                K9Ui.Notify(K9Ui.Tone.Warn, "let the dog out of the vehicle first.");
                 return;
             }
 
@@ -491,7 +528,7 @@ namespace DELIB_K9
             _busy = true;
             int token = ++_sendToken;
             _taskFiber = GameFiber.StartNew(delegate { RunApprehend(target, token); }, "DELIB_K9 apprehend");
-            Game.DisplayNotification("~r~DELIB K9~w~: Sending the K9 after the suspect.");
+            K9Ui.Notify(K9Ui.Tone.Alert, "Sending the K9 after the suspect.");
         }
 
         private static int _sendToken;
@@ -589,10 +626,11 @@ namespace DELIB_K9
                 if (!held)
                 {
                     Game.LogTrivial("[DELIB_K9] send: takedown failed handle=" + target.Handle + "; aborting.");
-                    Game.DisplayNotification("~y~DELIB K9~w~: the K9 could not hold the suspect.");
+                    K9Ui.Notify(K9Ui.Tone.Warn, "the K9 could not hold the suspect.");
                     return;
                 }
-                Game.DisplayNotification("~b~DELIB K9~w~: suspect held. Walk up to make the arrest, or Recall.");
+                K9Ui.Notify(K9Ui.Tone.Info, "suspect held. Walk up to make the arrest, or Recall.");
+                CareerService.OnTakedown();
 
                 int lastHandoff = 0;
                 while (IsEquipped && _biteTarget == target && SafePed.Valid(target))
@@ -601,7 +639,7 @@ namespace DELIB_K9
                     if (!SafePed.Alive(target))
                     {
                         Game.LogTrivial("[DELIB_K9] send: suspect handle=" + target.Handle + " is dead; " + PedHealth(target) + "; ending send.");
-                        Game.DisplayNotification("~y~DELIB K9~w~: the suspect is down. Partner released.");
+                        K9Ui.Notify(K9Ui.Tone.Warn, "the suspect is down. Partner released.");
                         endedNaturally = true;
                         break;
                     }
@@ -611,7 +649,8 @@ namespace DELIB_K9
                     if (cuffed)
                     {
                         Game.LogTrivial("[DELIB_K9] send: suspect handle=" + target.Handle + " is arrested; " + PedHealth(target) + "; releasing the K9.");
-                        Game.DisplayNotification("~g~DELIB K9~w~: suspect secured. Partner released.");
+                        K9Ui.Notify(K9Ui.Tone.Good, "suspect secured. Partner released.");
+                        CareerService.OnApprehension();
                         endedNaturally = true;
                         break;
                     }
@@ -631,8 +670,9 @@ namespace DELIB_K9
                         Game.LogTrivial("[DELIB_K9] send: officer arrived (playerDist=" + player.DistanceTo(target).ToString("0.0")
                             + "); dog releases, suspect stays prone and compliant until PR arrest/grab. handle=" + target.Handle
                             + " " + PedHealth(target));
-                        Game.DisplayNotification("~b~DELIB K9~w~: suspect is down and compliant. Arrest them with Policing Redefined. Partner released.");
+                        K9Ui.Notify(K9Ui.Tone.Info, "suspect is down and compliant. Arrest them with Policing Redefined. Partner released.");
                         handedToCompliant = true;
+                        CareerService.OnApprehension();
                         endedNaturally = true;
                         break;
                     }
@@ -725,7 +765,7 @@ namespace DELIB_K9
                     if (dist >= CompliantReleaseDistance)
                     {
                         reason = "officer walked away (" + dist.ToString("0.0") + " m)";
-                        Game.DisplayNotification("~y~DELIB K9~w~: you walked away; the suspect is no longer held.");
+                        K9Ui.Notify(K9Ui.Tone.Warn, "you walked away; the suspect is no longer held.");
                         break;
                     }
 
@@ -1060,12 +1100,12 @@ namespace DELIB_K9
         {
             if (!IsEquipped)
             {
-                Game.DisplayNotification("~y~DELIB_K9~w~: no K9 deployed.");
+                K9Ui.Notify(K9Ui.Tone.Warn, "no K9 deployed.");
                 return false;
             }
             if (IsInVehicle)
             {
-                Game.DisplayNotification("~b~DELIB K9~w~: the K9 is in the vehicle; nothing to recall.");
+                K9Ui.Notify(K9Ui.Tone.Info, "the K9 is in the vehicle; nothing to recall.");
                 return false;
             }
             Ped target = _biteTarget;
@@ -1091,7 +1131,7 @@ namespace DELIB_K9
             _mode = PartnerMode.Following;
             ResetFollowState();
             Game.LogTrivial("[DELIB_K9] recall: target " + desc + "; combat cleared, dog following.");
-            Game.DisplayNotification("~b~DELIB K9~w~: recalled. Following.");
+            K9Ui.Notify(K9Ui.Tone.Info, "recalled. Following.");
             return true;
         }
 
@@ -1273,7 +1313,7 @@ namespace DELIB_K9
             _equippedCached = false;
             _mode = PartnerMode.Following;
             ClearVehicleState();
-            Game.DisplayNotification("~r~DELIB_K9~w~: your K9 partner is down. You can equip a new partner.");
+            K9Ui.Notify(K9Ui.Tone.Alert, "your K9 partner is down. You can equip a new partner.");
             Game.LogTrivial("[DELIB_K9] Partner died and was cleaned up.");
         }
 
@@ -1291,7 +1331,7 @@ namespace DELIB_K9
                 NativeFunction.Natives.SET_BLIP_COLOUR(_blip, Config.BlipColor);
                 NativeFunction.Natives.SET_BLIP_SCALE(_blip, Config.BlipScale);
                 NativeFunction.Natives.SET_BLIP_AS_FRIENDLY(_blip, true);
-                _blip.Name = "K9";
+                _blip.Name = IsCareerDog ? "K9 " + CareerService.Current.Name : "K9";
             }
             catch (Exception ex)
             {

@@ -13,6 +13,9 @@ namespace DELIB_K9
         internal const Keys DefaultMenuKey = Keys.End;
 
         internal static Keys MenuKey = DefaultMenuKey;
+        // [Tablet] F18 opens/closes the tablet (F13-F24 are Stream Deck keys).
+        internal static Keys TabletKey = Keys.F18;
+        internal static string TabletOfficerLine = "Ofc. H. Gardner, Patrol Division";
         internal static Keys FollowKey = Keys.None;
         internal static Keys StayKey = Keys.None;
         internal static Keys TargetPedKey = Keys.None;
@@ -51,6 +54,9 @@ namespace DELIB_K9
                 if (!ini.Exists()) ini.Create();
 
                 MenuKey = ReadKey(ini, "General", "MenuKey", DefaultMenuKey, DefaultMenuKey);
+                TabletKey = ReadKey(ini, "Tablet", "TabletKey", Keys.F18, Keys.F18);
+                if (!ini.DoesKeyExist("Tablet", "OfficerLine")) ini.Write("Tablet", "OfficerLine", TabletOfficerLine);
+                TabletOfficerLine = ini.ReadString("Tablet", "OfficerLine", TabletOfficerLine);
                 FollowKey = ReadKey(ini, "Keybinds", "Follow", Keys.None, Keys.None);
                 StayKey = ReadKey(ini, "Keybinds", "Stay", Keys.None, Keys.None);
                 TargetPedKey = ReadKey(ini, "Keybinds", "TargetPed", Keys.None, Keys.None);

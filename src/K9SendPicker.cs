@@ -49,22 +49,22 @@ namespace DELIB_K9
                 Ped player = Game.LocalPlayer.Character;
                 if (!K9Partner.IsEquipped)
                 {
-                    Game.DisplayNotification("~y~DELIB_K9~w~: no K9 deployed.");
+                    K9Ui.Notify(K9Ui.Tone.Warn, "no K9 deployed.");
                     return false;
                 }
                 if (K9Partner.Type != DogType.Bite)
                 {
-                    Game.DisplayNotification("~y~DELIB_K9~w~: Send is only for the German Shepherd bite K9.");
+                    K9Ui.Notify(K9Ui.Tone.Warn, "Send is only for a Bite K9.");
                     return false;
                 }
                 if (K9Partner.IsInVehicle)
                 {
-                    Game.DisplayNotification("~y~DELIB K9~w~: let the dog out of the vehicle first.");
+                    K9Ui.Notify(K9Ui.Tone.Warn, "let the dog out of the vehicle first.");
                     return false;
                 }
                 if (!SafePed.Alive(player) || player.IsInAnyVehicle(false))
                 {
-                    Game.DisplayNotification("~y~DELIB K9~w~: get out of the vehicle to send the K9.");
+                    K9Ui.Notify(K9Ui.Tone.Warn, "get out of the vehicle to send the K9.");
                     return false;
                 }
                 _holdMode = hold;

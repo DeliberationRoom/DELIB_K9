@@ -6,10 +6,16 @@
     <RootNamespace>DELIB_K9</RootNamespace>
     <LangVersion>7.3</LangVersion>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
     <ResolveAssemblyReferenceIgnoreTargetFrameworkAttributeVersionMismatch>true</ResolveAssemblyReferenceIgnoreTargetFrameworkAttributeVersionMismatch>
     <GameInstallDirectory Condition="'$(GameInstallDirectory)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Grand Theft Auto V</GameInstallDirectory>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- tests/CoreTests is its own net8 project (dotnet run, project tests/CoreTests); keep it out of the plugin. -->
+    <Compile Remove="tests/**" />
+    <None Remove="tests/**" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="All" />

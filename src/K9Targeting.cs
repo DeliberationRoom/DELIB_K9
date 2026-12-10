@@ -72,22 +72,22 @@ namespace DELIB_K9
         {
             if (!K9Partner.IsEquipped)
             {
-                Game.DisplayNotification("~y~DELIB_K9~w~: no K9 deployed.");
+                K9Ui.Notify(K9Ui.Tone.Warn, "no K9 deployed.");
                 return;
             }
             if (K9Partner.Type != DogType.Drug)
             {
-                Game.DisplayNotification("~y~DELIB_K9~w~: sniff is only available with the Labrador drug K9.");
+                K9Ui.Notify(K9Ui.Tone.Warn, "sniff needs a Sniff (drug) K9.");
                 return;
             }
             if (K9Partner.IsBusy)
             {
-                Game.DisplayNotification("~y~DELIB K9~w~: the dog is already busy.");
+                K9Ui.Notify(K9Ui.Tone.Warn, "the dog is already busy.");
                 return;
             }
             if (K9Partner.IsInVehicle)
             {
-                Game.DisplayNotification("~y~DELIB K9~w~: let the dog out of the vehicle first.");
+                K9Ui.Notify(K9Ui.Tone.Warn, "let the dog out of the vehicle first.");
                 return;
             }
             _kind = TargetKind.LookSniff;
@@ -211,7 +211,7 @@ namespace DELIB_K9
                 Game.LogTrivial("[DELIB_K9] ConfirmBite ray failed: " + ex.Message);
             }
             if (best == null)
-                Game.DisplayNotification("~y~DELIB_K9~w~: aim closer to a suspect or pedestrian.");
+                K9Ui.Notify(K9Ui.Tone.Warn, "aim closer to a suspect or pedestrian.");
             else
                 K9Partner.Bite(best);
         }
@@ -241,7 +241,7 @@ namespace DELIB_K9
                 target = FindLookTarget();
             if (!SafePed.Valid(target))
             {
-                Game.DisplayNotification("~y~DELIB_K9~w~: look at a person or vehicle first (not police).");
+                K9Ui.Notify(K9Ui.Tone.Warn, "look at a person or vehicle first (not police).");
                 return;
             }
             K9Partner.BeginSniff(target, true);

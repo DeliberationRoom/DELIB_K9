@@ -34,12 +34,15 @@ namespace DELIB_K9
             StopSession();
             Config.Load();
             K9Menu.Initialize();
+            CareerService.Start();
+            WorldControl.Start();
+            Tablet.Initialize();
             Functions.OnOnDutyStateChanged -= OnOnDutyStateChanged;
             Functions.OnOnDutyStateChanged += OnOnDutyStateChanged;
             _running = true;
             _updateFiber = GameFiber.StartNew(UpdateLoop, "DELIB_K9 main");
             Game.LogTrivial("[DELIB_K9] v" + typeof(Main).Assembly.GetName().Version + " loaded. Menu key: " + Config.MenuKey +
-                " (console: DELIB_K9_Menu).");
+                " (console: DELIB_K9_Menu). Tablet key: " + Config.TabletKey + " (console: DELIB_K9_Tablet).");
         }
 
         private static void StopSession()
@@ -49,6 +52,9 @@ namespace DELIB_K9
             try { K9Targeting.Cancel(); } catch { }
             try { K9SendPicker.Cancel(); } catch { }
             try { K9Menu.Cleanup(); } catch { }
+            try { Tablet.Cleanup(); } catch { }
+            try { WorldControl.Stop(); } catch { }
+            try { CareerService.Stop(); } catch { }
             try { K9Partner.Remove(); } catch { }
             Fibers.SafeAbort(ref _updateFiber);
         }
@@ -59,12 +65,19 @@ namespace DELIB_K9
             K9Menu.Toggle();
         }
 
+        [ConsoleCommand("Opens or closes the DELIB K9 tablet.")]
+        public static void DELIB_K9_Tablet()
+        {
+            if (K9Menu.Open) K9Menu.Close();
+            Tablet.Toggle();
+        }
+
         private static void OnOnDutyStateChanged(bool onDuty)
         {
             if (!onDuty)
             {
                 K9Partner.Remove();
-                Game.DisplayNotification("~b~DELIB_K9~w~: partner removed for off-duty.");
+                K9Ui.Notify(K9Ui.Tone.Info, "partner removed for off-duty.");
             }
         }
 
@@ -101,6 +114,7 @@ namespace DELIB_K9
         private static void UpdateLoop()
         {
             bool menuWasDown = true;
+            bool tabletWasDown = true;
             bool followWasDown = true;
             bool stayWasDown = true;
             bool targetPedWasDown = true;
@@ -124,13 +138,26 @@ namespace DELIB_K9
                     continue;
                 }
 
+                // Tablet (F18) works without Policing Redefined too: Settings does not need it.
+                if (Pressed(Config.TabletKey, ref tabletWasDown) && !K9Targeting.Active && !K9SendPicker.Active)
+                {
+                    if (K9Menu.Open) K9Menu.Close();
+                    Tablet.Toggle();
+                }
+
                 if (PRBridge.IsLoaded())
                 {
                     if (Pressed(Config.MenuKey, ref menuWasDown))
                     {
                         if (K9Targeting.Active) K9Targeting.Cancel();
-                        else K9Menu.Toggle();
+                        else
+                        {
+                            if (Tablet.IsOpen) Tablet.Close();
+                            K9Menu.Toggle();
+                        }
                     }
+
+                    if (Tablet.IsOpen) { GameFiber.Sleep(25); continue; }
 
                     if (Pressed(Config.FollowKey, ref followWasDown)) K9Partner.DELIB_K9_Follow();
                     if (Pressed(Config.StayKey, ref stayWasDown)) K9Partner.DELIB_K9_Stay();
@@ -156,7 +183,7 @@ namespace DELIB_K9
                         else if (K9Partner.IsEquipped && Game.GameTime - lastSendHint > 4000)
                         {
                             lastSendHint = Game.GameTime;
-                            Game.DisplayNotification("~y~DELIB_K9~w~: Send is only for the German Shepherd bite K9.");
+                            K9Ui.Notify(K9Ui.Tone.Warn, "Send is only for a Bite K9.");
                         }
                     }
                     sendWasDown = sendDown;
@@ -169,7 +196,7 @@ namespace DELIB_K9
                 else if (Game.GameTime - lastPrWarning > 15000)
                 {
                     lastPrWarning = Game.GameTime;
-                    Game.DisplayNotification("~r~DELIB_K9~w~ requires ~b~Policing Redefined~w~.");
+                    K9Ui.Notify(K9Ui.Tone.Alert, "DELIB K9 requires ~b~Policing Redefined~s~.");
                 }
                 GameFiber.Sleep(25);
             }

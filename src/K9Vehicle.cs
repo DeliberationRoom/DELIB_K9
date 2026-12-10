@@ -133,7 +133,7 @@ namespace DELIB_K9
             if (!CanLoadInto(v, out reason))
             {
                 Game.LogTrivial("[DELIB_K9] load refused: " + reason);
-                Game.DisplayNotification("~y~DELIB K9~w~: " + reason);
+                K9Ui.Notify(K9Ui.Tone.Warn, "" + reason);
                 return false;
             }
             Game.LogTrivial("[DELIB_K9] load starting into " + v.Model.Name + " seat " + FindSeat(v) + ".");
@@ -242,14 +242,14 @@ namespace DELIB_K9
         private static void RunLoad(Vehicle v, int seat)
         {
             _partner.Tasks.ClearImmediately();
-            Game.DisplayNotification("~b~DELIB K9~w~: loading the dog into the vehicle...");
+            K9Ui.Notify(K9Ui.Tone.Info, "loading the dog into the vehicle...");
             Vector3 spot = DoorSpot(v, seat, 0.9f);
             GoToCoord(spot, 0.6f, 12000);
             if (!IsEquipped || !v.Exists() || v.IsDead) return;
             if (!v.IsSeatFree(seat))
             {
                 seat = FindSeat(v);
-                if (seat == -2) { Game.DisplayNotification("~y~DELIB K9~w~: no free seat for the dog."); return; }
+                if (seat == -2) { K9Ui.Notify(K9Ui.Tone.Warn, "no free seat for the dog."); return; }
             }
 
             int door = DoorForSeat(seat);
@@ -269,7 +269,7 @@ namespace DELIB_K9
             if (!SeatDog(v, seat))
             {
                 Game.LogTrivial("[DELIB_K9] load: SET_PED_INTO_VEHICLE / warp failed for seat " + seat + ".");
-                Game.DisplayNotification("~r~DELIB K9~w~: couldn't seat the dog.");
+                K9Ui.Notify(K9Ui.Tone.Alert, "couldn't seat the dog.");
                 return;
             }
             PlaySit();
@@ -284,12 +284,12 @@ namespace DELIB_K9
                 _vehicle = v;
                 _seat = seat;
                 Game.LogTrivial("[DELIB_K9] load: dog seated in " + v.Model.Name + " seat " + seat + ".");
-                Game.DisplayNotification("~g~DELIB K9~w~: dog loaded. It stays in the vehicle until you let it out.");
+                K9Ui.Notify(K9Ui.Tone.Good, "dog loaded. It stays in the vehicle until you let it out.");
             }
             else
             {
                 Game.LogTrivial("[DELIB_K9] load: ped was not IsInVehicle after seating.");
-                Game.DisplayNotification("~r~DELIB K9~w~: couldn't seat the dog.");
+                K9Ui.Notify(K9Ui.Tone.Alert, "couldn't seat the dog.");
             }
         }
 
@@ -304,7 +304,7 @@ namespace DELIB_K9
                 ResetFollowState();
                 try { _partner.Tasks.ClearImmediately(); } catch { }
                 if (player != null && player.Exists()) TeleportToPlayer(player);
-                Game.DisplayNotification("~y~DELIB K9~w~: the vehicle is gone; the dog is back with you.");
+                K9Ui.Notify(K9Ui.Tone.Warn, "the vehicle is gone; the dog is back with you.");
                 return;
             }
             if (!_partner.IsInVehicle(_vehicle, false))
@@ -334,12 +334,12 @@ namespace DELIB_K9
         {
             if (!IsInVehicle)
             {
-                Game.DisplayNotification("~y~DELIB K9~w~: the dog isn't in a vehicle.");
+                K9Ui.Notify(K9Ui.Tone.Warn, "the dog isn't in a vehicle.");
                 return false;
             }
             if (IsBusy)
             {
-                Game.DisplayNotification("~y~DELIB K9~w~: the dog is busy.");
+                K9Ui.Notify(K9Ui.Tone.Warn, "the dog is busy.");
                 return false;
             }
             Vehicle v = _vehicle;
@@ -399,18 +399,18 @@ namespace DELIB_K9
             {
                 _stayPosition = _partner.Position;
                 try { NativeFunction.Natives.TASK_STAND_STILL(_partner, -1); } catch { }
-                Game.DisplayNotification("~b~DELIB K9~w~: dog is out and staying.");
+                K9Ui.Notify(K9Ui.Tone.Info, "dog is out and staying.");
             }
             else
             {
-                Game.DisplayNotification("~b~DELIB K9~w~: dog is out and following.");
+                K9Ui.Notify(K9Ui.Tone.Info, "dog is out and following.");
             }
         }
 
         /// <summary>Follow if staying, stay if following. Returns true if the dog is now staying.</summary>
         internal static bool ToggleStayFollow()
         {
-            if (!IsEquipped) { Game.DisplayNotification("~y~DELIB K9~w~: no K9 partner deployed."); return false; }
+            if (!IsEquipped) { K9Ui.Notify(K9Ui.Tone.Warn, "no K9 partner deployed."); return false; }
             if (_mode == PartnerMode.Staying) { DELIB_K9_Follow(); return false; }
             DELIB_K9_Stay();
             return true;
