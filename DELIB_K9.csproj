@@ -14,7 +14,9 @@
   <ItemGroup>
     <!-- tests/CoreTests is its own net8 project (dotnet run, project tests/CoreTests); keep it out of the plugin. -->
     <Compile Remove="tests/**" />
+    <Compile Remove="tools/**" />
     <None Remove="tests/**" />
+    <None Remove="tools/**" />
   </ItemGroup>
 
   <ItemGroup>

@@ -23,6 +23,7 @@ internal static class Program
         SettingsJson();
         Registry();
         Json();
+        TabletLayoutTests();
         Console.WriteLine("passed " + _pass + ", failed " + _fail);
         return _fail == 0 ? 0 : 1;
     }
@@ -187,5 +188,37 @@ internal static class Program
         Check(threw, "bad json throws");
         string s = JsonLite.Serialize(new Dictionary<string, object> { { "n", "Rex \"K9\"" }, { "x", 1.5 } });
         Check(JsonLite.GetString(JsonLite.ParseObject(s), "n", "") == "Rex \"K9\"", "serialize roundtrip");
+    }
+
+    private static void TabletLayoutTests()
+    {
+        // unit scales with the screen; the device stays inside ~86% at 1080p and 1440p
+        float u1080 = TabletLayout.Unit(1920, 1080), u1440 = TabletLayout.Unit(2560, 1440);
+        Check(u1440 > u1080 && Near(u1440 / u1080, 4f / 3f, 0.01), "unit scales 1440 vs 1080");
+        Check((TabletLayout.ScreenW + TabletLayout.Bezel * 2) * u1080 <= 1920 * 0.87f, "fits 1080p width");
+        Check((TabletLayout.ScreenH + TabletLayout.Bezel * 2) * u1440 <= 1440 * 0.87f, "fits 1440p height");
+        Check(TabletLayout.Unit(10, 10) >= 0.5f, "unit floor");
+        Check(TabletLayout.ListRows(TabletLayout.BodyH) == 12, "12 list rows in the body");
+        Check(TabletLayout.ListRows(10) == 3, "list rows floor of 3");
+        Check(TabletLayout.NavFirst(5, 9, 4) == 0, "nav: all fit");
+        Check(TabletLayout.NavFirst(15, 9, 3) == 0, "nav: focus near top");
+        Check(TabletLayout.NavFirst(15, 9, 12) == 4, "nav: focus below the window scrolls");
+        Check(TabletLayout.NavFirst(15, 9, 99) == 6, "nav: clamped to the end");
+        Check(TabletLayout.GridFirstRow(0, 4) == 0 && TabletLayout.GridFirstRow(9, 2) == 3, "grid first row");
+        Check(Near(TabletLayout.Ease(0f), 0) && Near(TabletLayout.Ease(1f), 1) && TabletLayout.Ease(0.5f) > 0.5f, "ease out");
+        Check(TabletLayout.QuantizeAlpha(0f, 6) == 0 && TabletLayout.QuantizeAlpha(1f, 6) == 255, "alpha ends");
+        Check(TabletLayout.QuantizeAlpha(0.5f, 6) == 127 && TabletLayout.QuantizeAlpha(0.49f, 6) == 127, "alpha snaps to steps");
+        float a = TabletLayout.Approach(0f, 10f, 16f, 55f);
+        Check(a > 0f && a < 10f, "approach moves toward target");
+        Check(Near(TabletLayout.Approach(9.999f, 10f, 16f, 55f), 10f), "approach snaps when close");
+        Check(Near(TabletLayout.Approach(3f, 10f, 0f, 55f), 3f), "approach: no time, no move");
+        Func<string, float> m = s => s.Length * 10f;
+        Check(TabletLayout.FitText("short", 100f, m) == "short", "fit: fits as is");
+        string f = TabletLayout.FitText("Bodycam: Real Recording (Rockstar Editor)", 150f, m);
+        Check(f.EndsWith("...") && m(f) <= 150f && f.Length > 5, "fit: ellipsis within width");
+        Check(TabletLayout.FitText("abcdef", 20f, m) == "...", "fit: only ellipsis fits");
+        Check(TabletLayout.FitText("abc", 0f, m) == "", "fit: no width");
+        Check(TabletLayout.CycleChip("<  Extra Sunny  >") == "Extra Sunny", "chip strips arrows");
+        Check(TabletLayout.CycleChip("plain") == "plain" && TabletLayout.CycleChip(null) == "", "chip passthrough");
     }
 }
