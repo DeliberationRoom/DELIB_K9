@@ -51,6 +51,18 @@ namespace DELIB_K9
             }
         }
 
+        /// <summary>
+        /// Hide / restore the bodycam HUD overlay while the tablet is open (recording is untouched). Uses
+        /// DELIB_Bodycam.Api.SetHudSuppressed(owner, bool); no-op on older bodycam builds or when it isn't loaded.
+        /// </summary>
+        internal static void SetHudSuppressed(bool on)
+        {
+            Type t = _api ?? FindApi();
+            if (t == null) return;
+            MethodInfo m = M(t, "SetHudSuppressed", typeof(string), typeof(bool));
+            if (m != null) m.Invoke(null, new object[] { "DELIB_K9.Tablet", on });
+        }
+
         private static Type FindApi()
         {
             foreach (Assembly a in AppDomain.CurrentDomain.GetAssemblies())

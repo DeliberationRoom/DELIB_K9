@@ -25,6 +25,7 @@ internal static class Program
         Json();
         TabletLayoutTests();
         HudLayoutTests();
+        TabletHomeTests();
         Console.WriteLine("passed " + _pass + ", failed " + _fail);
         return _fail == 0 ? 0 : 1;
     }
@@ -252,5 +253,84 @@ internal static class Program
         int mid = HudLayout.FadeIn(255, 70f, 140f);
         Check(mid > 127 && mid < 255, "fade-in eases out");
         Check(HudLayout.FadeIn(200, 1000f, 140f) == 200, "fade-in keeps base alpha");
+    }
+
+    private static void TabletHomeTests()
+    {
+        // grid geometry
+        Check(TabletLayout.PerPage == 15, "15 apps per home page");
+        Check(TabletLayout.HomePages(0) == 1 && TabletLayout.HomePages(15) == 1 && TabletLayout.HomePages(16) == 2, "home pages");
+        LRect c0 = TabletLayout.HomeCell(0), c6 = TabletLayout.HomeCell(6);
+        Check(Near(c6.X, c0.X + TabletLayout.CellW) && Near(c6.Y, c0.Y + TabletLayout.CellH), "cell 6 is row 2, col 2");
+        Check(Near(TabletLayout.HomeCell(15).X, c0.X) && Near(TabletLayout.HomeCell(15).Y, c0.Y), "page 2 starts at the first cell");
+        LRect last = TabletLayout.HomeCell(14);
+        Check(last.Right <= TabletLayout.ScreenW - 20f && last.Bottom <= 470f, "grid stays on screen above the dots");
+        LRect ic = TabletLayout.HomeIcon(0), lab = TabletLayout.HomeLabel(0);
+        Check(lab.Y >= ic.Bottom && lab.Bottom <= c0.Bottom, "label sits under the icon inside the cell");
+        Check(Near(ic.X + ic.W / 2f, c0.X + c0.W / 2f), "icon centred in its cell");
+        Check(TabletLayout.ClockWidget.Right < TabletLayout.GridX && TabletLayout.K9Widget.Right < TabletLayout.GridX, "widgets left of the grid");
+        Check(TabletLayout.ClockWidget.Bottom < TabletLayout.K9Widget.Y, "widgets don't overlap");
+
+        // hit-testing
+        Check(TabletLayout.HomeHit(ic.X + 10f, ic.Y + 10f, 3, 0) == 0, "click on icon 0");
+        LRect ic2 = TabletLayout.HomeIcon(2);
+        Check(TabletLayout.HomeHit(ic2.X + ic2.W / 2f, ic2.Y + ic2.H / 2f, 3, 0) == 2, "click on icon 2");
+        Check(TabletLayout.HomeHit(lab.X + lab.W / 2f, lab.Y + 5f, 3, 0) == 0, "click on a label opens the app");
+        LRect ic3 = TabletLayout.HomeIcon(3);
+        Check(TabletLayout.HomeHit(ic3.X + 5f, ic3.Y + 5f, 3, 0) == -1, "empty slot = nothing");
+        Check(TabletLayout.HomeHit(c0.X + 1f, c0.Bottom - 2f, 3, 0) == -1, "cell corner gap = nothing");
+        Check(TabletLayout.HomeHit(10f, 10f, 3, 0) == -1, "status bar = nothing");
+        Check(TabletLayout.HomeHit(ic.X + 10f, ic.Y + 10f, 20, 1) == 15, "page 2 hit");
+        Check(TabletLayout.HomeHit(ic.X + 10f, ic.Y + 10f, 0, 0) == -1, "no apps = nothing");
+
+        // keyboard grid moves
+        Check(TabletLayout.HomeMove(0, 3, 1, 0) == 1 && TabletLayout.HomeMove(2, 3, 1, 0) == 2, "right stops at the last app");
+        Check(TabletLayout.HomeMove(4, 12, 1, 0) == 4, "right stops at the row end");
+        Check(TabletLayout.HomeMove(1, 12, 0, 1) == 6 && TabletLayout.HomeMove(6, 12, 0, -1) == 1, "down / up a row");
+        Check(TabletLayout.HomeMove(8, 12, 0, 1) == 11, "down into a short last row");
+        Check(TabletLayout.HomeMove(0, 3, 0, 1) == 0, "down with one row stays");
+        Check(TabletLayout.HomeMove(9, 3, 0, 0) == 2, "selection clamped");
+
+        // pixel <-> logical
+        float lx, ly;
+        float u = TabletLayout.Unit(2560f, 1440f);
+        float ox = (float)Math.Round((2560f - TabletLayout.ScreenW * u) / 2f), oy = (float)Math.Round((1440f - TabletLayout.ScreenH * u) / 2f);
+        TabletLayout.ToLogical(2560f, 1440f, ox + 100f * u, oy + 50f * u, out lx, out ly);
+        Check(Near(lx, 100f, 0.01) && Near(ly, 50f, 0.01), "pixel to logical round trip");
+        TabletLayout.ToLogical(1920f, 1080f, 0f, 0f, out lx, out ly);
+        Check(lx < 0f && ly < 0f, "screen corner is outside the tablet");
+
+        // list hit-testing
+        LRect area = TabletLayout.FullList;
+        float top = area.Y + 8f;
+        Check(TabletLayout.ListHit(area, 0, 20, area.X + 50f, top + 16f) == 0, "row 0");
+        Check(TabletLayout.ListHit(area, 0, 20, area.X + 50f, top + TabletLayout.RowPitch * 3 + 16f) == 3, "row 3");
+        Check(TabletLayout.ListHit(area, 4, 20, area.X + 50f, top + 16f) == 4, "scrolled list");
+        Check(TabletLayout.ListHit(area, 0, 20, area.X + 50f, top + 1f) == -1, "gap above a row");
+        Check(TabletLayout.ListHit(area, 0, 2, area.X + 50f, top + TabletLayout.RowPitch * 5 + 16f) == -1, "below the last item");
+        Check(TabletLayout.ListHit(area, 0, 20, area.X - 5f, top + 16f) == -1, "outside the panel");
+        Check(TabletLayout.ListHit(area, 99, 20, area.X + 50f, top + 16f) == 20 - TabletLayout.ListRows(area.H), "scroll clamped to the end");
+        Check(TabletLayout.ListRows(TabletLayout.ContentH) == 12, "12 rows in the app content area");
+        Check(TabletLayout.CycleHit(area, area.X + 30f) == 0, "cycle: label area = select");
+        Check(TabletLayout.CycleHit(area, area.Right - 20f) == 1, "cycle: right end = next");
+        Check(TabletLayout.CycleHit(area, area.X + area.W * 0.66f) == -1, "cycle: left of the value = previous");
+        Check(TabletLayout.HomeButton.Bottom < 84f && TabletLayout.HomeBarHit.Y > TabletLayout.ContentY + TabletLayout.ContentH, "chrome hit areas clear of the content");
+
+        // pixel-exact rounded corners
+        Check(TabletLayout.RoundInset(0, 0) == 0 && TabletLayout.RoundInset(8, 8) == 0, "no inset outside the corner");
+        int prev = int.MaxValue; bool mono = true;
+        for (int row = 0; row < 16; row++) { int ins = TabletLayout.RoundInset(16, row); if (ins > prev) mono = false; prev = ins; }
+        Check(mono, "corner inset shrinks row by row");
+        Check(TabletLayout.RoundInset(16, 0) >= 8 && TabletLayout.RoundInset(16, 15) == 0, "corner inset ends");
+        Check(TabletLayout.RoundInset(1, 0) <= 1 && TabletLayout.RoundInset(4, -3) == TabletLayout.RoundInset(4, 0), "tiny / negative rows safe");
+        // concentric ring stays 1px wide at the midpoint: inner (r-1) inset at row k-1 ~= outer inset at row k
+        bool even = true;
+        for (int r0 = 6; r0 <= 40; r0++)
+            for (int k = r0 / 2; k < r0; k++)
+            {
+                int width = 1 + TabletLayout.RoundInset(r0 - 1, k - 1) - TabletLayout.RoundInset(r0, k);
+                if (width < 0 || width > 2) even = false;
+            }
+        Check(even, "concentric 1px ring stays 0-2px wide on the steep half (no stubs or gaps)");
     }
 }

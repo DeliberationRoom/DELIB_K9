@@ -4,7 +4,7 @@ using System.Drawing.Drawing2D;
 
 namespace DELIB_K9
 {
-    internal enum TabletSymbol { None, Badge, Home, Paw, Gear, Camera, Radar, Computer, ChevLeft, ChevRight, ChevUp, ChevDown }
+    internal enum TabletSymbol { None, Badge, Home, Paw, Gear, Camera, Radar, Computer, ChevLeft, ChevRight, ChevUp, ChevDown, Sun }
 
     /// <summary>Vector symbols painted with GDI+ onto 24x24 art (scaled 4x into a 96px bitmap by callers). No game types.</summary>
     internal static class TabletSymbols
@@ -22,6 +22,7 @@ namespace DELIB_K9
                 case "radar": return TabletSymbol.Radar;
                 case "computer": return TabletSymbol.Computer;
                 case "home": return TabletSymbol.Home;
+                case "sun": case "weather": return TabletSymbol.Sun;
                 default: return TabletSymbol.None;
             }
         }
@@ -101,6 +102,14 @@ namespace DELIB_K9
                 case TabletSymbol.ChevRight: Lines(g, p, 9, 5, 16, 12, 9, 19); break;
                 case TabletSymbol.ChevUp: Lines(g, p, 5, 15, 12, 8, 19, 15); break;
                 case TabletSymbol.ChevDown: Lines(g, p, 5, 9, 12, 16, 19, 9); break;
+                case TabletSymbol.Sun:
+                    g.FillEllipse(b, 7.5f, 7.5f, 9, 9);
+                    for (int i = 0; i < 8; i++)
+                    {
+                        double a = i * Math.PI / 4;
+                        g.DrawLine(p, 12 + (float)Math.Cos(a) * 7, 12 + (float)Math.Sin(a) * 7, 12 + (float)Math.Cos(a) * 9.5f, 12 + (float)Math.Sin(a) * 9.5f);
+                    }
+                    break;
             }
         }
     }

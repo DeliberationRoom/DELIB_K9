@@ -12,9 +12,12 @@ using Graphics = Rage.Graphics;
 namespace DELIB_K9
 {
     /// <summary>
-    /// F18 tablet: an in-car monitor style overlay drawn like the Police Computer's expanded view (no prop, no hands); sidebar of apps, header, card panels; fades in and out. Arrows navigate,
-    /// Enter selects, Backspace/Esc goes back, F18 opens/closes. Home has K9 Unit + Settings tiles plus
-    /// any tiles other mods registered through <see cref="TabletApi"/>.
+    /// F18 tablet: an in-car monitor style overlay. It always opens on an iPad-style Home screen (wallpaper, status bar,
+    /// widgets and a grid of app icons: K9 Unit, Settings, plus any apps other mods registered through <see cref="TabletApi"/>).
+    /// Mouse-driven like the Police Computer's expanded view: a cursor is shown, camera look / attack are disabled while
+    /// open, hover highlights and left click activates; the wheel scrolls lists. Keyboard still works: arrows navigate,
+    /// Enter selects, Backspace/Esc goes back (Home closes), F18 opens/closes. While open, the bodycam HUD and the
+    /// Police Computer patrol monitor are hidden (both restored on close).
     ///
     /// Threading: everything that touches the game (natives, peds, other mods' callbacks) runs on the
     /// tablet GameFiber, which builds an immutable TabletView. The render callback only draws that TabletView.
@@ -46,7 +49,15 @@ namespace DELIB_K9
         private static List<AppRow> _appRows = new List<AppRow>();
         private static string _appError;
         private static int _lastAppPoll = int.MinValue / 2;
-        private static int _listRowsVisible = TabletLayout.ListRows(TabletLayout.BodyH);
+        private static int _listRowsVisible = TabletLayout.ListRows(TabletLayout.ContentH);
+
+        // Mouse (RawCanvasUI / MDT style): position in screen pixels for the render thread, hover zone for the view.
+        private const ulong SetMouseCursorActiveThisFrame = 0xAAE7CE1D63167423;
+        private static volatile bool _cursorOn;
+        private static float _curX = -1f, _curY = -1f;
+        private static float _lastMx = -1f, _lastMy = -1f;
+        private static bool _leftWasDown = true;
+        private static int _hoverZone;
 
         // K9 creation
         private static string _cName = "";
@@ -67,7 +78,9 @@ namespace DELIB_K9
         private static readonly KeyState[] AllKeys = { KUp, KDown, KLeft, KRight, KEnter, KBack, KEsc };
 
         // Phone, pause and frontend controls the arrows / Enter / Esc / Backspace would trigger.
-        private static readonly int[] BlockedControls = { 27, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 187, 188, 189, 190, 191, 194, 199, 200, 201, 202 };
+        private static readonly int[] BlockedControls = { 27, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 187, 188, 189, 190, 191, 194, 199, 200, 201, 202,
+            // camera look, attack / aim / melee, weapon wheel and weapon scroll, vehicle and passenger aim / attack
+            1, 2, 14, 15, 16, 17, 24, 25, 37, 44, 45, 68, 69, 70, 91, 92, 99, 100, 106, 114, 140, 141, 142, 257, 263, 264, 331 };
 
         internal static bool IsOpen { get { return _open; } }
 
@@ -130,10 +143,14 @@ namespace DELIB_K9
             {
                 K9Ui.PlayFrontend("NAV_UP_DOWN", "HUD_FRONTEND_DEFAULT_SOUNDSET");
                 BodycamBridge.Refresh(true);
+                SuppressOverlays(true);
+                _leftWasDown = true;          // a click still held from opening never activates anything
+                _lastMx = _lastMy = -1f;
+                _hoverZone = 0;
                 Rebuild();
                 while (_open)
                 {
-                    if (_keyboard) { GameFiber.Yield(); continue; }
+                    if (_keyboard) { _cursorOn = false; GameFiber.Yield(); continue; }
                     if (Main.IsInputBlocked()) { _open = false; break; }
                     DisableControls();
 
@@ -147,6 +164,7 @@ namespace DELIB_K9
                     }
 
                     bool input = HandleInput();
+                    if (_open && HandleMouse()) input = true;
                     int now = Environment.TickCount;
                     if (input || unchecked(now - _lastBuild) >= 200)
                     {
@@ -165,7 +183,114 @@ namespace DELIB_K9
             {
                 _open = false;
                 _keyboard = false;
+                _cursorOn = false;
                 _view = null;
+                SuppressOverlays(false);
+            }
+        }
+
+        /// <summary>Hide the bodycam HUD and the Police Computer patrol monitor while the tablet is up (both restore on close).</summary>
+        private static void SuppressOverlays(bool on)
+        {
+            try { BodycamBridge.SetHudSuppressed(on); } catch (Exception ex) { Game.LogTrivial("[DELIB_K9] bodycam HUD suppress failed: " + ex.Message); }
+            try { PoliceComputerBridge.SetMonitorSuppressed(on); } catch (Exception ex) { Game.LogTrivial("[DELIB_K9] patrol monitor suppress failed: " + ex.Message); }
+        }
+
+        // =====================================================================================
+        // Mouse
+        // =====================================================================================
+
+        /// <summary>Cursor, hover and click. Returns true when the view should rebuild.</summary>
+        private static bool HandleMouse()
+        {
+            float mx, my;
+            Size res;
+            try
+            {
+                NativeFunction.CallByHash<int>(SetMouseCursorActiveThisFrame);
+                res = Game.Resolution;
+                mx = NativeFunction.Natives.GET_CONTROL_NORMAL<float>(0, 239) * res.Width;
+                my = NativeFunction.Natives.GET_CONTROL_NORMAL<float>(0, 240) * res.Height;
+            }
+            catch { _cursorOn = false; return false; }
+            _curX = mx; _curY = my; _cursorOn = true;
+
+            bool moved = Math.Abs(mx - _lastMx) > 0.5f || Math.Abs(my - _lastMy) > 0.5f;
+            _lastMx = mx; _lastMy = my;
+            bool left = false;
+            try { left = Game.GetMouseState().IsLeftButtonDown; } catch { }
+            bool click = left && !_leftWasDown;
+            _leftWasDown = left;
+            int wheel = 0;
+            try
+            {
+                if (NativeFunction.Natives.IS_DISABLED_CONTROL_JUST_PRESSED<bool>(0, 241) || NativeFunction.Natives.IS_CONTROL_JUST_PRESSED<bool>(0, 241)) wheel = -1;
+                else if (NativeFunction.Natives.IS_DISABLED_CONTROL_JUST_PRESSED<bool>(0, 242) || NativeFunction.Natives.IS_CONTROL_JUST_PRESSED<bool>(0, 242)) wheel = 1;
+            }
+            catch { }
+            if (!moved && !click && wheel == 0) return false;
+
+            float lx, ly;
+            TabletLayout.ToLogical(res.Width, res.Height, mx, my, out lx, out ly);
+            int zone = 0;
+            bool changed = false;
+
+            if (_screen == TabletScreen.Home)
+            {
+                List<TabletTile> tiles = Tiles();
+                int page = TabletLayout.PageOf(_sel);
+                int hit = TabletLayout.HomeHit(lx, ly, tiles.Count, page);
+                if (TabletLayout.K9Widget.Contains(lx, ly)) zone = 3;
+                else if (TabletLayout.HomeBarHit.Contains(lx, ly)) zone = 2;
+                if (moved && hit >= 0 && hit != _sel) { _sel = hit; changed = true; }
+                if (click)
+                {
+                    if (hit >= 0) { K9Ui.PlayFrontend("SELECT", "HUD_FRONTEND_DEFAULT_SOUNDSET"); _sel = hit; OpenTile(tiles[hit]); zone = 0; changed = true; }
+                    else if (zone == 3) { K9Ui.PlayFrontend("SELECT", "HUD_FRONTEND_DEFAULT_SOUNDSET"); Go(TabletScreen.K9); zone = 0; changed = true; }
+                }
+            }
+            else
+            {
+                if (TabletLayout.HomeButton.Contains(lx, ly)) zone = 1;
+                else if (TabletLayout.HomeBarHit.Contains(lx, ly)) zone = 2;
+                LRect area = _screen == TabletScreen.K9 ? TabletLayout.SideList : TabletLayout.FullList;
+                TabletView view = _view;
+                int scroll = view != null && view.Screen == _screen ? view.Scroll : 0;
+                List<TabletItem> items = (moved || click || wheel != 0) ? BuildItems() : null;
+                int idx = items == null ? -1 : TabletLayout.ListHit(area, scroll, items.Count, lx, ly);
+                if (idx >= 0 && !items[idx].Selectable) idx = -1;
+                if (moved && idx >= 0 && idx != _sel) { _sel = idx; changed = true; }
+                if (wheel != 0 && items != null && items.Count > 0) { ClampSelection(items, wheel); Move(items, wheel); changed = true; }
+                if (click)
+                {
+                    if (zone == 1) { K9Ui.PlayFrontend("BACK", "HUD_FRONTEND_DEFAULT_SOUNDSET"); Back(); zone = 0; changed = true; }
+                    else if (zone == 2) { K9Ui.PlayFrontend("BACK", "HUD_FRONTEND_DEFAULT_SOUNDSET"); Go(TabletScreen.Home); zone = 0; changed = true; }
+                    else if (idx >= 0)
+                    {
+                        _sel = idx;
+                        TabletItem it = items[idx];
+                        K9Ui.PlayFrontend("SELECT", "HUD_FRONTEND_DEFAULT_SOUNDSET");
+                        int d = it.Kind == TabletKind.Cycle ? TabletLayout.CycleHit(area, lx) : 0;
+                        if (d != 0 && it.Cycle != null) Run(() => it.Cycle(d));
+                        else if (it.Enter != null) Run(it.Enter);
+                        else if (it.Kind == TabletKind.Cycle && it.Cycle != null) Run(() => it.Cycle(1));
+                        changed = true;
+                    }
+                }
+            }
+            if (zone != _hoverZone) { _hoverZone = zone; changed = true; }
+            return changed;
+        }
+
+        /// <summary>Backspace / Esc / header button: up one level, Home closes.</summary>
+        private static void Back()
+        {
+            switch (_screen)
+            {
+                case TabletScreen.Home: _open = false; break;
+                case TabletScreen.K9Record:
+                case TabletScreen.K9Create: Go(TabletScreen.K9); break;
+                default: Go(TabletScreen.Home); break;
             }
         }
 
@@ -199,13 +324,7 @@ namespace DELIB_K9
 
             if (back)
             {
-                switch (_screen)
-                {
-                    case TabletScreen.Home: _open = false; break;
-                    case TabletScreen.K9Record:
-                    case TabletScreen.K9Create: Go(TabletScreen.K9); break;
-                    default: Go(TabletScreen.Home); break;
-                }
+                Back();
                 return true;
             }
 
@@ -214,12 +333,7 @@ namespace DELIB_K9
                 List<TabletTile> tiles = Tiles();
                 int n = tiles.Count;
                 if (n == 0) return true;
-                if (_sel >= n) _sel = n - 1;
-                if (left && _sel % 2 == 1) _sel--;
-                if (right && _sel % 2 == 0 && _sel + 1 < n) _sel++;
-                if (up && _sel - 2 >= 0) _sel -= 2;
-                if (down && _sel + 2 < n) _sel += 2;
-                else if (down && _sel % 2 == 1 && _sel + 1 < n) _sel++;
+                _sel = TabletLayout.HomeMove(_sel, n, left ? -1 : right ? 1 : 0, up ? -1 : down ? 1 : 0);
                 if (enter) OpenTile(tiles[_sel]);
                 return true;
             }
@@ -277,6 +391,7 @@ namespace DELIB_K9
         {
             TabletScreen from = _screen;
             _screen = screen;
+            _hoverZone = 0;
             _sel = 0;
             _cConfirm = false;
             if (screen == TabletScreen.Settings)
@@ -615,7 +730,7 @@ namespace DELIB_K9
             string activeId = null;
             switch (_screen)
             {
-                case TabletScreen.Home: v.Title = "Field workspace"; v.Crumb = "HOME"; break;
+                case TabletScreen.Home: v.Title = "Home"; v.Crumb = "HOME"; break;
                 case TabletScreen.K9: v.Title = "K9 unit"; v.Crumb = "K9 UNIT"; activeId = "k9"; break;
                 case TabletScreen.K9Record: v.Title = "Service record"; v.Crumb = "K9 UNIT  /  SERVICE RECORD"; activeId = "k9"; break;
                 case TabletScreen.K9Create: v.Title = "New K9 partner"; v.Crumb = "K9 UNIT  /  NEW K9"; activeId = "k9"; break;
@@ -661,6 +776,9 @@ namespace DELIB_K9
                 v.Adjust = v.Items.Count > 0 && _sel < v.Items.Count && v.Items[_sel].Kind == TabletKind.Cycle;
             }
             v.Selected = _sel;
+            v.BackLabel = _screen == TabletScreen.K9Record || _screen == TabletScreen.K9Create ? "K9 Unit" : "Home";
+            v.HoverZone = _hoverZone;
+            v.HomePage = TabletLayout.PageOf(_sel);
             _view = v;
         }
 
@@ -706,7 +824,8 @@ namespace DELIB_K9
                 lock (Gfx.Lock)
                 {
                     Gfx.Begin(e.Graphics);
-                    Renderer.Draw(Gfx, v, res.Width, res.Height, anim, now);
+                    bool cur = _open && _cursorOn && !_keyboard;
+                    Renderer.Draw(Gfx, v, res.Width, res.Height, anim, now, _curX, _curY, cur);
                 }
             }
             catch (AccessViolationException) { }

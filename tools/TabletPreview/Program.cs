@@ -97,7 +97,10 @@ internal static class Program
             PillText = "K9 ON SCENE", PillTone = 1, StripWeather = "Extra Sunny", StripK9 = "Rex", Tiles = Tiles(), Card = Card() };
     }
 
-    private static void Save(string dir, string name, TabletView v, int w, int h)
+    private static void Save(string dir, string name, TabletView v, int w, int h) { Save(dir, name, v, w, h, -1f, -1f); }
+
+    /// <summary>cx, cy: cursor position in logical tablet units (negative = no cursor).</summary>
+    private static void Save(string dir, string name, TabletView v, int w, int h, float cx, float cy)
     {
         using (var bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb))
         using (Graphics g = Graphics.FromImage(bmp))
@@ -107,7 +110,9 @@ internal static class Program
             using (var br = new SolidBrush(Color.FromArgb(255, 44, 48, 52))) g.FillRectangle(br, 0, h * 0.62f, w, h * 0.38f);
             using (var br = new SolidBrush(Color.FromArgb(255, 26, 30, 36))) { g.FillRectangle(br, w * 0.05f, h * 0.25f, w * 0.12f, h * 0.4f); g.FillRectangle(br, w * 0.8f, h * 0.18f, w * 0.1f, h * 0.47f); }
             var gfx = new GdiGfx(g);
-            new TabletRenderer().Draw(gfx, v, w, h, 1f, Environment.TickCount);
+            float u = TabletLayout.Unit(w, h);
+            float ox = (float)Math.Round((w - TabletLayout.ScreenW * u) / 2f), oy = (float)Math.Round((h - TabletLayout.ScreenH * u) / 2f);
+            new TabletRenderer().Draw(gfx, v, w, h, 1f, Environment.TickCount, ox + cx * u, oy + cy * u, cx >= 0f);
             Directory.CreateDirectory(dir);
             bmp.Save(Path.Combine(dir, name), ImageFormat.Png);
         }
@@ -118,15 +123,16 @@ internal static class Program
         string dir = args.Length > 0 ? args[0] : "out";
         int w = 2560, h = 1440;
 
-        TabletView home = Base(TabletScreen.Home, "Field workspace", "HOME");
+        TabletView home = Base(TabletScreen.Home, "Home", "HOME");
         home.NavActive = 0; home.NavFocus = 1; home.Selected = 0;
+        LRect hic = TabletLayout.HomeIcon(0);
 
         TabletView k9 = Base(TabletScreen.K9, "K9 unit", "K9 UNIT");
         k9.NavActive = 1;
         k9.Items = new List<TabletItem> {
             H("DOG CONTROLS", "Follow"), A("Follow"), A("Stay"), A("Load into nearest vehicle"), A("Sniff nearest"), A("Sniff what I'm looking at"), A("Recall"), A("Stand down (remove)"),
             H("CARE"), A("Give Treat", "+10 XP, +2 bond", "gold"), H("CAREER"), A("Service Record"), };
-        k9.Selected = 3; k9.Scroll = 0;
+        k9.Selected = 3; k9.Scroll = 0; k9.Adjust = false;
 
         TabletView set = Base(TabletScreen.Settings, "Settings", "SETTINGS");
         set.NavActive = 2; set.PillText = "WORLD CONTROL"; set.PillTone = 0; set.Adjust = true;
@@ -149,16 +155,23 @@ internal static class Program
         rec.NavActive = 1;
         rec.Items = new List<TabletItem> { H("SERVICE RECORD", "Rex"), I("Total sniffs", "128"), I("Narcotics finds", "31"), I("Suspects bitten / held", "7"), I("Apprehensions", "5"), I("Tracks", "12"), I("Shifts", "9"),
             I("Deployments", "23"), I("Treats", "40"), I("Time on duty (deployed)", "3h 21m"), H("PROFILE"), I("Breed / specialty", "German Shepherd / Sniff"), I("Level bonus", "Level 5: sniff 30% faster"), I("Bond", "42 / 100"), A("Back") };
-        rec.Selected = 14; rec.Scroll = 3;
+        rec.Selected = 14; rec.Scroll = 3; rec.BackLabel = "K9 Unit";
 
         TabletView cr = Base(TabletScreen.K9Create, "New K9 partner", "K9 UNIT  /  NEW K9");
         cr.NavActive = 1; cr.Card = new TabletCard(); cr.PillText = "NO K9 YET"; cr.PillTone = 2; cr.StripK9 = "None"; cr.Adjust = true;
         cr.Items = new List<TabletItem> { H("CREATE YOUR K9", "permanent"), A("Name", "Enter to type"), C("Breed", "Belgian Malinois"), C("Specialty", "Bite"),
             I("Bite: Send / takedowns. Levels raise run speed only.", "", "muted"), I("GTA has no Malinois model; it uses the shepherd model.", "", "muted"), A("Create & Lock", "", "gold"), A("Cancel") };
-        cr.Selected = 2;
+        cr.Selected = 2; cr.BackLabel = "K9 Unit";
 
-        Save(dir, "tablet_home.png", home, w, h);
-        Save(dir, "tablet_k9.png", k9, w, h);
+        Save(dir, "tablet_home.png", home, w, h, hic.X + 40f, hic.Y + 34f);
+        LRect sl = TabletLayout.SideList;
+        Save(dir, "tablet_k9.png", k9, w, h, sl.X + 200f, sl.Y + 8f + TabletLayout.RowPitch * 3 + 14f);
+        TabletView homeHover = Base(TabletScreen.Home, "Home", "HOME");
+        homeHover.NavFocus = -1; homeHover.HoverZone = 3;
+        Save(dir, "tablet_home_widget_hover.png", homeHover, w, h, TabletLayout.K9Widget.X + 150f, TabletLayout.K9Widget.Y + 120f);
+        TabletView k9Back = Base(TabletScreen.K9, "K9 unit", "K9 UNIT");
+        k9Back.Items = k9.Items; k9Back.Selected = 1; k9Back.HoverZone = 1;
+        Save(dir, "tablet_k9_homebutton_hover.png", k9Back, w, h, TabletLayout.HomeButton.X + 50f, TabletLayout.HomeButton.Y + 14f);
         Save(dir, "tablet_settings.png", set, w, h);
         Save(dir, "tablet_app_bodycam.png", app, w, h);
         Save(dir, "tablet_record.png", rec, w, h);

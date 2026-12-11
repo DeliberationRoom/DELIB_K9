@@ -66,11 +66,20 @@ namespace DELIB_K9
         /// <summary>Call when the tablet (re)opens: the selection highlight snaps instead of gliding.</summary>
         internal void ResetAnimation() { _hlInit = false; }
 
-        // =============================================================== helpers (logical units)
+        // Extra palette for the iPad-style home screen.
+        private static readonly Color WallTop = Color.FromArgb(255, 24, 44, 78);
+        private static readonly Color WallBottom = Color.FromArgb(255, 8, 13, 24);
+        private static readonly Color WidgetC = Color.FromArgb(255, 17, 29, 50);
+        private static readonly Color WidgetEdge = Color.FromArgb(255, 46, 66, 98);
+        private static readonly Color Shadow = Color.FromArgb(150, 0, 0, 0);
+        private static readonly Color CursorEdge = Color.FromArgb(255, 10, 16, 26);
+
+        // =============================================================== helpers (logical units, pixel-snapped)
 
         private Color A(Color c) { return _alpha >= 255 ? c : Color.FromArgb(c.A * _alpha / 255, c); }
         private int Sx(float lx) { return (int)Math.Round(_ox + lx * _u); }
         private int Sy(float ly) { return (int)Math.Round(_oy + ly * _u); }
+        private int Bw { get { return Math.Max(1, (int)(_u * 0.6f)); } }
 
         private void Box(float lx, float ly, float lw, float lh, Color c)
         {
@@ -78,19 +87,107 @@ namespace DELIB_K9
             _g.Rect(x0, y0, Math.Max(1, x1 - x0), Math.Max(1, y1 - y0), A(c));
         }
 
+        private int Rp(float r, int w, int h)
+        {
+            int rp = (int)Math.Round(r * _u);
+            int max = Math.Min(w, h) / 2;
+            return rp > max ? max : (rp < 0 ? 0 : rp);
+        }
+
+        /// <summary>Row 'yy' (0-based inside a w x h pixel box) of a rounded rect: left and right insets.</summary>
+        private static void RowInsets(int yy, int h, int rp, int corners, out int l, out int r)
+        {
+            l = 0; r = 0;
+            if (rp <= 0) return;
+            if (yy < rp)
+            {
+                int ins = TabletLayout.RoundInset(rp, yy);
+                if ((corners & 1) != 0) l = ins;
+                if ((corners & 2) != 0) r = ins;
+            }
+            else if (yy >= h - rp)
+            {
+                int ins = TabletLayout.RoundInset(rp, h - 1 - yy);
+                if ((corners & 8) != 0) l = ins;
+                if ((corners & 4) != 0) r = ins;
+            }
+        }
+
+        /// <summary>Filled rounded rect from 1px rows (runs of equal rows merged). Exact pixels, no textures.</summary>
+        private void FillPx(int x0, int y0, int w, int h, Color c, int rp, int corners)
+        {
+            if (w <= 0 || h <= 0) return;
+            if (rp <= 0 || corners == 0) { _g.Rect(x0, y0, w, h, c); return; }
+            int runStart = 0, runL = -1, runR = -1;
+            for (int yy = 0; yy <= h; yy++)
+            {
+                int l = -1, r = -1;
+                if (yy < h) RowInsets(yy, h, rp, corners, out l, out r);
+                if (yy == h || l != runL || r != runR)
+                {
+                    if (yy > 0 && runL >= 0 && w - runL - runR > 0) _g.Rect(x0 + runL, y0 + runStart, w - runL - runR, yy - runStart, c);
+                    runStart = yy; runL = l; runR = r;
+                }
+            }
+        }
+
+        /// <summary>A bw-pixel rounded outline (outer edge = the rect, inner edge concentric). Only the ring is drawn.</summary>
+        private void RingPx(int x0, int y0, int w, int h, Color c, int rp, int corners, int bw)
+        {
+            if (w <= 0 || h <= 0) return;
+            if (bw * 2 >= w || bw * 2 >= h) { FillPx(x0, y0, w, h, c, rp, corners); return; }
+            int irp = Math.Max(0, rp - bw), iw = w - 2 * bw, ih = h - 2 * bw;
+            // segments per row: [a0,a1) and [b0,b1); merged over equal rows
+            int runStart = 0, ra0 = -9, ra1 = -9, rb0 = -9, rb1 = -9;
+            for (int yy = 0; yy <= h; yy++)
+            {
+                int a0 = -1, a1 = -1, b0 = -1, b1 = -1;
+                if (yy < h)
+                {
+                    int ol, or;
+                    RowInsets(yy, h, rp, corners, out ol, out or);
+                    int iy = yy - bw;
+                    if (iy >= 0 && iy < ih)
+                    {
+                        int il, ir;
+                        RowInsets(iy, ih, irp, corners, out il, out ir);
+                        a0 = ol; a1 = bw + il;
+                        b0 = w - bw - ir; b1 = w - or;
+                    }
+                    else { a0 = ol; a1 = w - or; b0 = b1 = 0; }
+                }
+                if (yy == h || a0 != ra0 || a1 != ra1 || b0 != rb0 || b1 != rb1)
+                {
+                    int rows = yy - runStart;
+                    if (yy > 0 && rows > 0)
+                    {
+                        if (ra1 > ra0) _g.Rect(x0 + ra0, y0 + runStart, ra1 - ra0, rows, c);
+                        if (rb1 > rb0) _g.Rect(x0 + rb0, y0 + runStart, rb1 - rb0, rows, c);
+                    }
+                    runStart = yy; ra0 = a0; ra1 = a1; rb0 = b0; rb1 = b1;
+                }
+            }
+        }
+
         private void Surf(float lx, float ly, float lw, float lh, Color c, float r = 6f, int corners = 15)
         {
             int x0 = Sx(lx), y0 = Sy(ly), x1 = Sx(lx + lw), y1 = Sy(ly + lh);
             int w = Math.Max(1, x1 - x0), h = Math.Max(1, y1 - y0);
-            if (r <= 0f || corners == 0) { _g.Rect(x0, y0, w, h, A(c)); return; }
-            _g.RoundRect(x0, y0, w, h, A(c), (float)Math.Round(r * _u), corners);
+            FillPx(x0, y0, w, h, A(c), Rp(r, w, h), corners);
         }
 
-        /// <summary>Bordered rounded panel: border colour outside, fill inside (1 unit border).</summary>
+        private void Ring(float lx, float ly, float lw, float lh, Color c, float r = 6f, int bw = 0)
+        {
+            int x0 = Sx(lx), y0 = Sy(ly), x1 = Sx(lx + lw), y1 = Sy(ly + lh);
+            int w = Math.Max(1, x1 - x0), h = Math.Max(1, y1 - y0);
+            RingPx(x0, y0, w, h, A(c), Rp(r, w, h), 15, bw > 0 ? bw : Bw);
+        }
+
+        /// <summary>Bordered rounded panel: fill, then a concentric 1px ring on its edge (no inset second shape).</summary>
         private void Panel(float lx, float ly, float lw, float lh, Color fill, Color border, float r = 6f)
         {
-            Surf(lx, ly, lw, lh, border, r);
-            Surf(lx + 1f, ly + 1f, lw - 2f, lh - 2f, fill, Math.Max(0f, r - 1f));
+            Surf(lx, ly, lw, lh, fill, r);
+            Ring(lx, ly, lw, lh, border, r);
         }
 
         private float PxSize(float size) { return Math.Max(7f, (float)Math.Round(size * _u)); }
@@ -130,6 +227,16 @@ namespace DELIB_K9
             _g.Text(s, strong, PxSize(size), (float)Math.Round(_ox + lx * _u), (float)Math.Round(_oy + ly * _u), A(c));
         }
 
+        private void TxtShadow(string s, float lx, float ly, float size, Color c, bool strong = false)
+        {
+            if (string.IsNullOrEmpty(s)) return;
+            float px = PxSize(size);
+            float x = (float)Math.Round(_ox + lx * _u), y = (float)Math.Round(_oy + ly * _u);
+            float d = Math.Max(1f, (float)Math.Round(_u * 0.5f));
+            _g.Text(s, strong, px, x + d, y + d, A(Shadow));
+            _g.Text(s, strong, px, x, y, A(c));
+        }
+
         private void TxtMid(string s, float lx, float ly, float lh, float size, Color c, bool strong = false)
         {
             Txt(s, lx, ly + lh / 2f - size * 0.71f, size, c, strong);
@@ -153,7 +260,7 @@ namespace DELIB_K9
             _g.Symbol(s, (float)Math.Round(_ox + lx * _u), (float)Math.Round(_oy + ly * _u), (float)Math.Round(lsize * _u), A(c));
         }
 
-        /// <summary>App icon: a known symbol, or a lettered disc.</summary>
+        /// <summary>App icon glyph: a known symbol, or a lettered disc.</summary>
         private void AppIcon(string icon, string title, float cx, float cy, float lsize, Color c, Color bg)
         {
             TabletSymbol s = TabletSymbols.FromName(icon);
@@ -163,18 +270,38 @@ namespace DELIB_K9
             TxtCenter(letter, cx - lsize / 2f, cy - lsize / 2f, lsize, lsize, lsize * 0.62f, bg, true);
         }
 
+        /// <summary>iPad-style coloured tile per app.</summary>
+        internal static Color AppColor(string icon)
+        {
+            switch ((icon ?? "").ToLowerInvariant())
+            {
+                case "paw": return Color.FromArgb(255, 204, 138, 52);
+                case "camera": return Color.FromArgb(255, 214, 66, 72);
+                case "gear": case "settings": return Color.FromArgb(255, 104, 116, 136);
+                case "radar": return Color.FromArgb(255, 36, 150, 112);
+                case "computer": return Color.FromArgb(255, 44, 104, 196);
+                case "shield": case "badge": return Color.FromArgb(255, 58, 78, 160);
+                default: return Color.FromArgb(255, 70, 132, 220);
+            }
+        }
+
         // =============================================================== frame
 
         internal void Draw(ITabletGfx g, TabletView v, float resW, float resH, float anim, int tick)
+        {
+            Draw(g, v, resW, resH, anim, tick, 0f, 0f, false);
+        }
+
+        internal void Draw(ITabletGfx g, TabletView v, float resW, float resH, float anim, int tick, float cursorX, float cursorY, bool cursor)
         {
             _g = g;
             float eased = TabletLayout.Ease(anim);
             _alpha = TabletLayout.QuantizeAlpha(eased, 6);
             if (_alpha <= 0) return;
             _u = TabletLayout.Unit(resW, resH);
-            float slide = (1f - eased) * 14f * _u;
+            float slide = (float)Math.Round((1f - eased) * 14f * _u);
             _ox = (float)Math.Round((resW - TabletLayout.ScreenW * _u) / 2f);
-            _oy = (float)Math.Round((resH - TabletLayout.ScreenH * _u) / 2f + slide);
+            _oy = (float)Math.Round((resH - TabletLayout.ScreenH * _u) / 2f) + slide;
 
             float dt = _lastTick == 0 ? 16f : unchecked(tick - _lastTick);
             _lastTick = tick;
@@ -183,23 +310,31 @@ namespace DELIB_K9
             _g.Rect(0, 0, resW, resH, Color.FromArgb(Dim.A * _alpha / 255, Dim));
 
             DrawDevice(v);
-            DrawSidebar(v);
-            DrawHeader(v);
-            DrawFooter(v);
-            switch (v.Screen)
+            if (v.Screen == TabletScreen.Home)
             {
-                case TabletScreen.Home:
-                    DrawHome(v, TabletLayout.BodyX, TabletLayout.BodyY, 440f, TabletLayout.BodyH);
-                    DrawCard(v.Card, TabletLayout.BodyX + 452f, TabletLayout.BodyY, 300f, TabletLayout.BodyH);
-                    break;
-                case TabletScreen.K9:
-                    DrawCard(v.Card, TabletLayout.BodyX, TabletLayout.BodyY, 300f, TabletLayout.BodyH);
-                    DrawList(v, TabletLayout.BodyX + 312f, TabletLayout.BodyY, 440f, TabletLayout.BodyH);
-                    break;
-                default:
-                    DrawList(v, TabletLayout.BodyX, TabletLayout.BodyY, TabletLayout.BodyW, TabletLayout.BodyH);
-                    break;
+                DrawStatusBar(v, false);
+                DrawHome(v);
             }
+            else
+            {
+                DrawStatusBar(v, true);
+                DrawAppHeader(v);
+                switch (v.Screen)
+                {
+                    case TabletScreen.K9:
+                        LRect ca = TabletLayout.CardArea, sl = TabletLayout.SideList;
+                        DrawCard(v.Card, ca.X, ca.Y, ca.W, ca.H);
+                        DrawList(v, sl.X, sl.Y, sl.W, sl.H);
+                        break;
+                    default:
+                        LRect fl = TabletLayout.FullList;
+                        DrawList(v, fl.X, fl.Y, fl.W, fl.H);
+                        break;
+                }
+                DrawFooter(v);
+            }
+            DrawHomeBar(v);
+            if (cursor && _alpha >= 255) DrawCursor((int)Math.Round(cursorX), (int)Math.Round(cursorY), resH);
         }
 
         private void UpdateHighlight(TabletView v, float dt)
@@ -211,153 +346,219 @@ namespace DELIB_K9
 
         private void DrawDevice(TabletView v)
         {
-            // In-car monitor: bezel, camera housing and screws, then the screen.
+            // In-car monitor: rounded bezel, camera housing; the screen itself is square with a 1px frame line.
             Surf(-12f, -12f, 984f, 564f, BezelEdge, 20f);
             Surf(-10f, -10f, 980f, 560f, Bezel, 18f);
-            Surf(445f, -17f, 70f, 11f, BezelEdge, 5f);
+            Surf(445f, -17f, 70f, 11f, BezelEdge, 5f, 3);
             Surf(477f, -14f, 6f, 6f, Background, 3f);
-            Surf(22f, -8f, 4f, 4f, BezelEdge, 2f);
-            Surf(934f, -8f, 4f, 4f, BezelEdge, 2f);
-            Surf(900f, 544f, 6f, 6f, Color.FromArgb(255, 36, 110, 74), 3f);
-            Surf(0f, 0f, 960f, 540f, FrameColor, 12f);
-            Surf(1f, 1f, 958f, 538f, Background, 11f);
-            // Title bar
-            Surf(1f, 1f, 958f, 24f, Sidebar, 11f, 3);
-            Txt(Fit("LSPD MOBILE TERMINAL  /  " + v.Crumb, 9f, 560f, true), 14f, 7f, 9f, Muted, true);
-            float cw = W(v.Clock, 10f, true);
-            TxtRight(v.Clock, 946f, 1f, 24f, 10f, White, true);
-            TxtRight(v.Date, 946f - cw - 10f, 1f, 24f, 9f, Muted);
-            // Sidebar plate
-            Surf(1f, 25f, 175f, 514f, Sidebar, 11f, 8);
-            Box(176f, 25f, 1f, 514f, FrameColor);
+            Surf(900f, 545f, 6f, 6f, Color.FromArgb(255, 36, 110, 74), 3f);
+            Box(-1f, -1f, 962f, 542f, FrameColor);
+            if (v.Screen == TabletScreen.Home) Wallpaper();
+            else Box(0f, 0f, 960f, 540f, Background);
         }
 
-        private void DrawSidebar(TabletView v)
+        private void Wallpaper()
         {
-            Surf(14f, 36f, 30f, 30f, Selection, 7f);
-            Sym(TabletSymbol.Badge, 20f, 42f, 18f, Gold);
-            Txt("LSPD", 54f, 34f, 16f, White, true);
-            Txt("FIELD OPERATIONS", 54f, 55f, 8f, Muted);
-            Txt("APPS", 20f, 80f, 8f, Muted, true);
-
-            int count = v.Tiles.Count + 1;
-            int focus = v.NavFocus >= 0 ? v.NavFocus : v.NavActive;
-            int cap = TabletLayout.NavCapacity;
-            int first = TabletLayout.NavFirst(count, cap, focus);
-            if (first > 0) Sym(TabletSymbol.ChevUp, 156f, 82f, 10f, Muted);
-            for (int slot = 0; slot < cap && first + slot < count; slot++)
+            // Vertical navy gradient in contiguous pixel bands (no gaps, no overlap), plus a soft accent glow band.
+            int y0 = Sy(0f), y1 = Sy(540f), x0 = Sx(0f), x1 = Sx(960f);
+            const int bands = 36;
+            for (int i = 0; i < bands; i++)
             {
-                int idx = first + slot;
-                bool active = idx == v.NavActive;
-                bool focused = idx == v.NavFocus && !active;
-                if (idx == v.NavFocus) { active = false; focused = true; }
-                float y = 98f + slot * 40f, x = 12f, w = 152f, h = 34f;
-                Panel(x, y, w, h, active ? Selection : focused ? CardHover : CardC, focused ? Accent : active ? Selection : Border);
-                if (active || focused) Surf(x + 5f, y + 5f, 2f, h - 10f, Accent, 1f);
-                Color ink = active || focused ? White : Muted;
-                if (idx == 0)
-                {
-                    Sym(TabletSymbol.Home, x + 11f, y + 9f, 16f, active || focused ? Accent : Muted);
-                    TxtMid("HOME", x + 36f, y, h, 10f, ink, true);
-                }
-                else
-                {
-                    TabletTile t = v.Tiles[idx - 1];
-                    AppIcon(t.Icon, t.Title, x + 19f, y + 17f, 16f, active || focused ? Accent : Muted, active ? Selection : CardC);
-                    TxtMid(Fit(t.Upper, 10f, w - 36f - 10f, true), x + 36f, y, h, 10f, ink, true);
-                }
+                int a = y0 + (y1 - y0) * i / bands, b = y0 + (y1 - y0) * (i + 1) / bands;
+                float t = (i + 0.5f) / bands;
+                Color c = Color.FromArgb(255,
+                    (int)(WallTop.R + (WallBottom.R - WallTop.R) * t),
+                    (int)(WallTop.G + (WallBottom.G - WallTop.G) * t),
+                    (int)(WallTop.B + (WallBottom.B - WallTop.B) * t));
+                _g.Rect(x0, a, x1 - x0, b - a, A(c));
             }
-            if (first + cap < count) Sym(TabletSymbol.ChevDown, 156f, 458f, 10f, Muted);
-            Box(14f, 478f, 148f, 1f, FrameColor);
-            Txt("LOS SANTOS", 20f, 488f, 9f, White, true);
-            Txt("POLICE DEPARTMENT", 20f, 504f, 8f, Muted);
+            Sym(TabletSymbol.Badge, 600f, 150f, 260f, Color.FromArgb(10, 255, 255, 255));
         }
 
-        private void DrawHeader(TabletView v)
+        private void DrawStatusBar(TabletView v, bool solid)
         {
-            float x = TabletLayout.BodyX, w = TabletLayout.BodyW;
-            Txt(Fit("MOBILE DATA TERMINAL  /  " + v.Crumb, 9f, 440f), x, 34f, 9f, Muted);
-            Txt(Fit(v.Title, 25f, 470f, true), x, 46f, 25f, White, true);
+            float h = TabletLayout.StatusH;
+            if (solid)
+            {
+                Box(0f, 0f, 960f, h, Sidebar);
+                Box(0f, h, 960f, 1f, FrameColor);
+            }
+            float tx = 18f;
+            TxtMid(v.Clock, tx, 0f, h, 11f, White, true);
+            float cw = W(v.Clock, 11f, true);
+            TxtMid(v.Date, tx + cw + 10f, 0f, h, 10f, Muted);
+            TxtCenter(Fit("LSPD MOBILE TERMINAL", 9f, 260f, true), 350f, 0f, 260f, h, 9f, solid ? Muted : White, true);
+            float rx = 942f;
+            string k9 = "K9 " + v.StripK9;
+            Color dot = v.PillTone == 1 ? Green : v.PillTone == 2 ? Amber : Muted;
+            float kw = W(k9, 10f, true);
+            TxtRight(k9, rx, 0f, h, 10f, White, true);
+            Surf(rx - kw - 12f, h / 2f - 3f, 6f, 6f, dot, 3f);
+            float wx = rx - kw - 24f;
+            string wx1 = Fit(v.StripWeather, 10f, 160f);
+            TxtRight(wx1, wx, 0f, h, 10f, Muted);
+            Sym(TabletSymbol.Sun, wx - W(wx1, 10f) - 18f, h / 2f - 7f, 14f, Amber);
+        }
+
+        private void DrawHomeBar(TabletView v)
+        {
+            LRect b = TabletLayout.HomeBar;
+            bool hot = v.HoverZone == 2;
+            Color c = v.Screen == TabletScreen.Home ? Color.FromArgb(hot ? 255 : 150, 255, 255, 255) : (hot ? White : Muted);
+            Surf(b.X, b.Y, b.W, b.H, c, b.H / 2f);
+        }
+
+        /// <summary>Arrow cursor drawn last (pixel rows: dark outline, white fill), same shape as the MDT / wheel cursor.</summary>
+        private void DrawCursor(int x, int y, float resH)
+        {
+            float s = Math.Max(1f, resH / 1080f);
+            int hgt = (int)Math.Round(19f * s);
+            for (int yy = 0; yy <= hgt; yy++)
+            {
+                float t = yy / s;
+                float wOut = t <= 13f ? t * 0.72f + 1.4f : Math.Max(0f, 10.8f - (t - 13f) * 1.9f);
+                int wo = (int)Math.Round(wOut * s);
+                if (wo > 0) _g.Rect(x, y + yy, wo, 1, CursorEdge);
+            }
+            int inset = Math.Max(1, (int)Math.Round(1.4f * s));
+            for (int yy = inset * 2; yy <= hgt - inset * 2; yy++)
+            {
+                float t = yy / s;
+                float wOut = t <= 13f ? t * 0.72f + 1.4f : Math.Max(0f, 10.8f - (t - 13f) * 1.9f);
+                int wi = (int)Math.Round(wOut * s) - inset * 2;
+                if (wi > 0) _g.Rect(x + inset, y + yy, wi, 1, Color.White);
+            }
+        }
+
+        // =============================================================== home (iPad style)
+
+        private void DrawHome(TabletView v)
+        {
+            DrawClockWidget(v, TabletLayout.ClockWidget);
+            DrawK9Widget(v, TabletLayout.K9Widget, v.HoverZone == 3);
+
+            int count = v.Tiles.Count;
+            int sel = v.NavFocus - 1;
+            int page = sel >= 0 ? TabletLayout.PageOf(sel) : Math.Max(0, v.HomePage);
+            int first = page * TabletLayout.PerPage, last = Math.Min(count, first + TabletLayout.PerPage);
+            for (int i = first; i < last; i++)
+            {
+                TabletTile t = v.Tiles[i];
+                LRect ic = TabletLayout.HomeIcon(i), lb = TabletLayout.HomeLabel(i);
+                bool on = i == sel;
+                if (on) Ring(ic.X - 4f, ic.Y - 4f, ic.W + 8f, ic.H + 8f, Color.FromArgb(235, 255, 255, 255), TabletLayout.IconRadius + 4f, Math.Max(2, Bw * 2));
+                Color bg = AppColor(t.Icon);
+                Surf(ic.X, ic.Y, ic.W, ic.H, bg, TabletLayout.IconRadius);
+                // subtle top sheen (top third, lighter), keeps the flat iOS look
+                Surf(ic.X, ic.Y, ic.W, ic.H * 0.42f, Color.FromArgb(28, 255, 255, 255), TabletLayout.IconRadius, 3);
+                AppIcon(t.Icon, t.Title, ic.X + ic.W / 2f, ic.Y + ic.H / 2f, 40f, Color.White, bg);
+                string label = Fit(t.Title, 11f, lb.W, true);
+                float lw = W(label, 11f, true);
+                TxtShadow(label, lb.X + (lb.W - lw) / 2f, lb.Y + lb.H / 2f - 11f * 0.71f, 11f, Color.White, true);
+            }
+            int pages = TabletLayout.HomePages(count);
+            if (pages > 1)
+            {
+                float dw = 14f, dx = TabletLayout.GridX + (TabletLayout.GridCols * TabletLayout.CellW - pages * dw) / 2f;
+                for (int p = 0; p < pages; p++)
+                    Surf(dx + p * dw + 4f, 452f, 6f, 6f, Color.FromArgb(p == page ? 240 : 90, 255, 255, 255), 3f);
+            }
+            TxtShadow("Click an app  /  Arrows + Enter  /  " + v.CloseKey + " or Backspace to close", 36f, 500f, 9f, Color.FromArgb(200, 210, 222, 240));
+            if (!string.IsNullOrEmpty(v.Status))
+            {
+                string s = Fit(v.Status, 10f, 360f, true);
+                TxtRight(s, 924f, 492f, 18f, 10f, Amber, true);
+            }
+        }
+
+        private void DrawClockWidget(TabletView v, LRect r)
+        {
+            Panel(r.X, r.Y, r.W, r.H, WidgetC, WidgetEdge, 18f);
+            Txt("TIME", r.X + 18f, r.Y + 14f, 9f, Muted, true);
+            Txt(v.Clock, r.X + 16f, r.Y + 30f, 38f, White, true);
+            Txt(v.Date, r.X + 18f, r.Y + 82f, 11f, Muted);
+            Box(r.X + 16f, r.Y + 104f, r.W - 32f, 1f, WidgetEdge);
+            Sym(TabletSymbol.Sun, r.X + 16f, r.Y + 112f, 16f, Amber);
+            TxtMid(Fit(v.StripWeather, 11f, r.W - 60f, true), r.X + 40f, r.Y + 108f, 24f, 11f, White, true);
+        }
+
+        private void DrawK9Widget(TabletView v, LRect r, bool hot)
+        {
+            Panel(r.X, r.Y, r.W, r.H, hot ? CardHover : WidgetC, hot ? Accent : WidgetEdge, 18f);
+            Sym(TabletSymbol.Paw, r.X + 16f, r.Y + 13f, 16f, Gold);
+            Txt("K9 UNIT", r.X + 40f, r.Y + 14f, 9f, Muted, true);
+            TabletCard c = v.Card;
+            if (c == null || !c.Created)
+            {
+                TxtCenter("No K9 yet", r.X, r.Y + 80f, r.W, 30f, 18f, White, true);
+                TxtCenter(Fit("Open K9 Unit to create your partner.", 10f, r.W - 30f), r.X, r.Y + 112f, r.W, 18f, 10f, Muted);
+                return;
+            }
+            Color tone = c.OnScene ? Green : Muted;
+            float sw = W(c.Status, 9f, true);
+            TxtRight(c.Status, r.Right - 16f, r.Y + 10f, 16f, 9f, tone, true);
+            Surf(r.Right - 16f - sw - 12f, r.Y + 15f, 6f, 6f, tone, 3f);
+            Txt(Fit(c.Name, 22f, r.W - 32f, true), r.X + 16f, r.Y + 36f, 22f, White, true);
+            Txt(Fit(c.Breed + "  /  " + c.Specialty, 10f, r.W - 32f), r.X + 16f, r.Y + 68f, 10f, Muted);
+            Txt(c.LevelText, r.X + 16f, r.Y + 96f, 10f, Gold, true);
+            TxtRight(Fit(c.XpText, 9f, 140f), r.Right - 16f, r.Y + 94f, 16f, 9f, Muted);
+            Bar(r.X + 16f, r.Y + 116f, r.W - 32f, 6f, c.XpSize > 0 ? c.XpInto / (float)c.XpSize : 1f, Gold);
+            Txt(c.BondText, r.X + 16f, r.Y + 136f, 10f, Muted, true);
+            Bar(r.X + 16f, r.Y + 156f, r.W - 32f, 6f, c.Bond / 100f, Accent);
+            Box(r.X + 16f, r.Bottom - 46f, r.W - 32f, 1f, WidgetEdge);
+            TxtMid(Fit(c.Bonus, 9f, r.W - 60f), r.X + 16f, r.Bottom - 45f, 44f, 9f, Muted);
+            Sym(TabletSymbol.ChevRight, r.Right - 26f, r.Bottom - 29f, 12f, hot ? Accent : Muted);
+        }
+
+        // =============================================================== app chrome
+
+        private void DrawAppHeader(TabletView v)
+        {
+            LRect hb = TabletLayout.HomeButton;
+            bool hot = v.HoverZone == 1;
+            Panel(hb.X, hb.Y, hb.W, hb.H, hot ? CardHover : CardC, hot ? Accent : Border, hb.H / 2f);
+            Sym(TabletSymbol.ChevLeft, hb.X + 10f, hb.Y + hb.H / 2f - 7f, 14f, hot ? Accent : White);
+            TxtMid(Fit(v.BackLabel, 11f, hb.W - 36f, true), hb.X + 28f, hb.Y, hb.H, 11f, White, true);
+
+            float tx = hb.Right + 16f;
+            TxtMid(Fit(v.Title, 20f, 470f, true), tx, hb.Y - 1f, hb.H, 20f, White, true);
+
             float pw = Math.Max(120f, W(v.PillText, 9f, true) + 40f);
             Color tone = v.PillTone == 1 ? Green : v.PillTone == 2 ? Amber : v.PillTone == 3 ? Red : Muted;
-            float px = x + w - pw, py = 38f;
+            float px = 940f - pw, py = hb.Y + 3f;
             Panel(px, py, pw, 24f, CardC, Border, 12f);
             Surf(px + 10f, py + 9f, 6f, 6f, tone, 3f);
             TxtCenter(v.PillText, px + 20f, py, pw - 26f, 24f, 9f, tone, true);
-            string off = Fit(v.Officer, 10f, 280f);
-            TxtRight(off, x + w, 68f, 16f, 10f, Muted);
-            Box(x, 92f, w, 1f, FrameColor);
+            Box(20f, 84f, 920f, 1f, FrameColor);
         }
 
         private float KeyHint(float x, string key, string label)
         {
+            float y = 500f;
             float cap = W(key, 9f, true) + 14f;
-            Panel(x, 513f, cap, 18f, CardC, Border, 4f);
-            TxtCenter(key, x, 513f, cap, 18f, 9f, White, true);
-            TxtMid(label, x + cap + 6f, 513f, 18f, 9f, Muted);
+            Panel(x, y, cap, 18f, CardC, Border, 4f);
+            TxtCenter(key, x, y, cap, 18f, 9f, White, true);
+            TxtMid(label, x + cap + 6f, y, 18f, 9f, Muted);
             return x + cap + 6f + W(label, 9f) + 18f;
         }
 
         private void DrawFooter(TabletView v)
         {
-            float x = TabletLayout.BodyX, w = TabletLayout.BodyW;
-            Box(x, 508f, w, 1f, FrameColor);
-            float hx = x;
+            Box(20f, 496f, 920f, 1f, FrameColor);
+            float hx = 20f;
+            hx = KeyHint(hx, "Click", "Select");
             hx = KeyHint(hx, "Up/Down", "Navigate");
             if (v.Adjust) hx = KeyHint(hx, "Left/Right", "Adjust");
             hx = KeyHint(hx, "Enter", "Select");
-            hx = KeyHint(hx, "Backspace", v.Screen == TabletScreen.Home ? "Close" : "Back");
+            hx = KeyHint(hx, "Backspace", v.BackLabel == "Home" ? "Home" : "Back");
             KeyHint(hx, v.CloseKey, "Close");
             if (!string.IsNullOrEmpty(v.Status))
             {
-                string s = Fit(v.Status, 10f, 300f, true);
+                string s = Fit(v.Status, 10f, 280f, true);
                 float sw = W(s, 10f, true);
-                Surf(x + w - sw - 14f, 519f, 6f, 6f, Amber, 3f);
-                TxtRight(s, x + w, 513f, 18f, 10f, Amber, true);
+                Surf(940f - sw - 14f, 506f, 6f, 6f, Amber, 3f);
+                TxtRight(s, 940f, 500f, 18f, 10f, Amber, true);
             }
-            else TxtRight("LSPD  /  FIELD OPERATIONS", x + w, 513f, 18f, 8f, Muted);
-        }
-
-        // =============================================================== home
-
-        private void DrawHome(TabletView v, float x, float y, float w, float h)
-        {
-            Surf(x, y, w, 32f, Sidebar, 6f);
-            StripChip("TIME", v.Clock, x + 14f, 110f);
-            StripChip("WEATHER", v.StripWeather, x + 118f, 150f);
-            StripChip("K9", v.StripK9, x + 288f, 140f);
-
-            Txt("APPS", x + 4f, y + 44f, 9f, Muted, true);
-            float gy = y + 62f, tileH = 78f, gap = 10f, tw = (w - gap) / 2f;
-            int rowsVisible = Math.Max(1, (int)((y + h - gy + gap) / (tileH + gap)));
-            int firstRow = TabletLayout.GridFirstRow(v.NavFocus > 0 ? v.NavFocus - 1 : 0, rowsVisible);
-            int sel = v.NavFocus - 1;
-            for (int i = 0; i < v.Tiles.Count; i++)
-            {
-                int row = i / 2 - firstRow;
-                if (row < 0 || row >= rowsVisible) continue;
-                float tx = x + (i % 2) * (tw + gap), ty = gy + row * (tileH + gap);
-                bool on = i == sel;
-                TabletTile t = v.Tiles[i];
-                Panel(tx, ty, tw, tileH, on ? Selection : CardC, on ? Accent : Border, 8f);
-                if (on) Surf(tx + 6f, ty + 10f, 2f, tileH - 20f, Accent, 1f);
-                Surf(tx + 16f, ty + (tileH - 40f) / 2f, 40f, 40f, on ? CardHover : Sidebar, 9f);
-                AppIcon(t.Icon, t.Title, tx + 36f, ty + tileH / 2f, 22f, on ? Accent : Muted, on ? CardHover : Sidebar);
-                Txt(Fit(t.Title, 12f, tw - 68f - 26f, true), tx + 66f, ty + 19f, 12f, White, true);
-                Txt(Fit(t.Desc, 9f, tw - 68f - 26f), tx + 66f, ty + 41f, 9f, Muted);
-                Sym(TabletSymbol.ChevRight, tx + tw - 22f, ty + tileH / 2f - 6f, 12f, on ? Accent : Border);
-            }
-            int totalRows = (v.Tiles.Count + 1) / 2;
-            if (firstRow > 0) Sym(TabletSymbol.ChevUp, x + w - 16f, y + 40f, 12f, Muted);
-            if (firstRow + rowsVisible < totalRows) Sym(TabletSymbol.ChevDown, x + w - 16f, y + h - 14f, 12f, Muted);
-        }
-
-        private void StripChip(string label, string value, float x, float width)
-        {
-            float y = TabletLayout.BodyY;
-            Txt(label, x, y + 11f, 8f, Muted, true);
-            float lw = W(label, 8f, true) + 7f;
-            Txt(Fit(value, 11f, width - lw, true), x + lw, y + 8f, 11f, White, true);
         }
 
         // =============================================================== K9 card
@@ -418,8 +619,8 @@ namespace DELIB_K9
             if (string.IsNullOrEmpty(text)) return x;
             float tw = W(text, 9f, true) + 18f;
             if (x + tw > right) return x;
-            Surf(x, y, tw, 20f, color, 10f);
-            Surf(x + 1f, y + 1f, tw - 2f, 18f, Background, 9f);
+            Surf(x, y, tw, 20f, Background, 10f);
+            Ring(x, y, tw, 20f, color, 10f);
             TxtCenter(text, x, y, tw, 20f, 9f, color, true);
             return x + tw + 6f;
         }
@@ -429,7 +630,7 @@ namespace DELIB_K9
             if (fraction < 0f) fraction = 0f;
             if (fraction > 1f) fraction = 1f;
             Surf(x, y, w, h, Background, h / 2f);
-            if (fraction > 0f) Surf(x, y, Math.Max(h, w * fraction), h, fill, h / 2f);
+            if (fraction > 0f) Surf(x, y, Math.Min(w, Math.Max(h, w * fraction)), h, fill, h / 2f);
         }
 
         // =============================================================== list

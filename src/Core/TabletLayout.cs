@@ -95,5 +95,141 @@ namespace DELIB_K9.Core
             if (v.Length >= 2 && v[0] == '<' && v[v.Length - 1] == '>') v = v.Substring(1, v.Length - 2).Trim();
             return v;
         }
+        // ================================================================== v3: iPad-style home + app chrome
+
+        public const float StatusH = 26f;
+        public const float ContentY = 94f, ContentH = 400f;
+        public const int GridCols = 5, GridRows = 3;
+        public const float GridX = 330f, GridY = 52f, CellW = 118f, CellH = 128f, IconSize = 72f, IconRadius = 17f;
+
+        public static readonly LRect ClockWidget = new LRect(36f, 52f, 266f, 140f);
+        public static readonly LRect K9Widget = new LRect(36f, 206f, 266f, 230f);
+        public static readonly LRect HomeBar = new LRect(400f, 526f, 160f, 5f);
+        public static readonly LRect HomeBarHit = new LRect(370f, 512f, 220f, 28f);
+        public static readonly LRect HomeButton = new LRect(20f, 40f, 104f, 30f);
+        public static readonly LRect CardArea = new LRect(20f, ContentY, 300f, ContentH);
+        public static readonly LRect SideList = new LRect(332f, ContentY, 608f, ContentH);
+        public static readonly LRect FullList = new LRect(20f, ContentY, 920f, ContentH);
+        public static readonly LRect Screen = new LRect(0f, 0f, ScreenW, ScreenH);
+
+        public static int PerPage { get { return GridCols * GridRows; } }
+
+        public static int HomePages(int count) { return Math.Max(1, (count + PerPage - 1) / PerPage); }
+
+        public static int PageOf(int index) { return index < 0 ? 0 : index / PerPage; }
+
+        /// <summary>Grid cell of app 'index' (on its page).</summary>
+        public static LRect HomeCell(int index)
+        {
+            int i = index < 0 ? 0 : index % PerPage;
+            return new LRect(GridX + (i % GridCols) * CellW, GridY + (i / GridCols) * CellH, CellW, CellH);
+        }
+
+        /// <summary>The rounded app icon square inside a cell (icon on top, label under it).</summary>
+        public static LRect HomeIcon(int index)
+        {
+            LRect c = HomeCell(index);
+            return new LRect(c.X + (CellW - IconSize) / 2f, c.Y + 8f, IconSize, IconSize);
+        }
+
+        /// <summary>The label line under an icon.</summary>
+        public static LRect HomeLabel(int index)
+        {
+            LRect c = HomeCell(index);
+            return new LRect(c.X + 4f, c.Y + 8f + IconSize + 7f, CellW - 8f, 18f);
+        }
+
+        /// <summary>App index under a logical point on the home screen (icon or its label), or -1.</summary>
+        public static int HomeHit(float lx, float ly, int count, int page)
+        {
+            if (count <= 0) return -1;
+            if (lx < GridX || ly < GridY) return -1;
+            int col = (int)((lx - GridX) / CellW), row = (int)((ly - GridY) / CellH);
+            if (col < 0 || col >= GridCols || row < 0 || row >= GridRows) return -1;
+            int index = page * PerPage + row * GridCols + col;
+            if (index >= count) return -1;
+            LRect icon = HomeIcon(index), label = HomeLabel(index);
+            if (icon.Inflate(6f).Contains(lx, ly) || label.Contains(lx, ly)) return index;
+            return -1;
+        }
+
+        /// <summary>Arrow-key move in the home grid; stays put at the edges.</summary>
+        public static int HomeMove(int sel, int count, int dx, int dy)
+        {
+            if (count <= 0) return 0;
+            if (sel < 0) sel = 0;
+            if (sel >= count) sel = count - 1;
+            int col = sel % GridCols;
+            if (dx < 0 && col > 0) sel--;
+            if (dx > 0 && col < GridCols - 1 && sel + 1 < count) sel++;
+            if (dy < 0 && sel - GridCols >= 0) sel -= GridCols;
+            if (dy > 0)
+            {
+                if (sel + GridCols < count) sel += GridCols;
+                else if ((sel / GridCols) < (count - 1) / GridCols) sel = count - 1;   // short last row
+            }
+            return sel;
+        }
+
+        /// <summary>Pixel -> logical tablet coordinates (the inverse of the renderer's placement, fully open).</summary>
+        public static void ToLogical(float resW, float resH, float px, float py, out float lx, out float ly)
+        {
+            float u = Unit(resW, resH);
+            float ox = (float)Math.Round((resW - ScreenW * u) / 2f);
+            float oy = (float)Math.Round((resH - ScreenH * u) / 2f);
+            lx = (px - ox) / u;
+            ly = (py - oy) / u;
+        }
+
+        /// <summary>List item index under a logical point for a list panel at 'area' scrolled to 'scroll', or -1.</summary>
+        public static int ListHit(LRect area, int scroll, int count, float lx, float ly)
+        {
+            if (count <= 0 || !area.Contains(lx, ly)) return -1;
+            int visible = ListRows(area.H);
+            int start = Math.Max(0, Math.Min(scroll, Math.Max(0, count - visible)));
+            float top = area.Y + 8f;
+            if (ly < top + 2f) return -1;
+            int slot = (int)((ly - top) / RowPitch);
+            if (slot < 0 || slot >= visible) return -1;
+            float inRow = ly - top - slot * RowPitch;
+            if (inRow < 2f || inRow > 30f) return -1;            // the 2-unit gaps between rows
+            int i = start + slot;
+            return i < count ? i : -1;
+        }
+
+        /// <summary>Cycle row click: -1 on the left half of the value zone, +1 on the right half, 0 on the label.</summary>
+        public static int CycleHit(LRect area, float lx)
+        {
+            float rowX = area.X + 8f, rowW = area.W - 16f;
+            float zone = rowX + rowW * 0.58f;
+            if (lx < zone) return 0;
+            float mid = (zone + rowX + rowW) / 2f;
+            return lx < mid ? -1 : 1;
+        }
+
+        /// <summary>
+        /// Horizontal inset of row 'row' (0 = the outermost row) of a pixel-exact rounded corner of radius r pixels.
+        /// Concentric radii give a clean ring, and no textures are used, so nothing is sampled or scaled.
+        /// </summary>
+        public static int RoundInset(int r, int row)
+        {
+            if (r <= 0 || row >= r) return 0;
+            if (row < 0) row = 0;
+            double dy = r - row - 0.5;
+            double dx = Math.Sqrt(Math.Max(0.0, (double)r * r - dy * dy));
+            int inset = (int)Math.Round(r - dx);
+            return inset < 0 ? 0 : (inset > r ? r : inset);
+        }
+    }
+
+    /// <summary>Logical rectangle (tablet units).</summary>
+    public struct LRect
+    {
+        public float X, Y, W, H;
+        public LRect(float x, float y, float w, float h) { X = x; Y = y; W = w; H = h; }
+        public float Right { get { return X + W; } }
+        public float Bottom { get { return Y + H; } }
+        public bool Contains(float px, float py) { return px >= X && py >= Y && px < X + W && py < Y + H; }
+        public LRect Inflate(float d) { return new LRect(X - d, Y - d, W + 2f * d, H + 2f * d); }
     }
 }
