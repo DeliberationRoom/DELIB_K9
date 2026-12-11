@@ -29,6 +29,7 @@ internal static class Program
         TabletHomeTests();
         CareerStoreTests();
         DelibHudLayoutSharedTests();
+        ResolvePathTests();
         HudLayoutEditorTests();
         ScrollTests();
         Console.WriteLine("passed " + _pass + ", failed " + _fail);
@@ -626,5 +627,29 @@ internal static class Program
 
         var none = new HudLayoutEditor(null, new List<string>(), 0f, float.NaN, null);
         Check(none.Boxes.Count == 0 && Near(none.ResW, 1920f) && Near(none.ResH, 1080f), "empty editor safe defaults");
+    }
+    // ---- plugin folder fallback (LSPDFR loads plugin DLLs from memory: Assembly.Location == "")
+    static void ResolvePathTests()
+    {
+        string bd = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "GameDir");
+        string cd = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "OtherDir");
+        string plugins = "plugins" + System.IO.Path.DirectorySeparatorChar + "LSPDFR" + System.IO.Path.DirectorySeparatorChar;
+        string loc = System.IO.Path.Combine(bd, plugins + "x.dll");
+        string wantLoc = System.IO.Path.Combine(bd, plugins + DelibHudLayout.FileName);
+        string wantBase = System.IO.Path.Combine(bd, plugins + DelibHudLayout.FileName);
+        string wantCwd = System.IO.Path.Combine(cd, plugins + DelibHudLayout.FileName);
+        Check(DelibHudLayout.ResolvePath(loc, bd, cd) == wantLoc, "resolve: assembly location wins");
+        Check(DelibHudLayout.ResolvePath("", bd, cd) == wantBase, "resolve: empty location -> baseDirectory plugins LSPDFR");
+        Check(DelibHudLayout.ResolvePath(null, bd, cd) == wantBase, "resolve: null location -> baseDirectory plugins LSPDFR");
+        Check(DelibHudLayout.ResolvePath("", "", cd) == wantCwd, "resolve: empty location + base -> currentDirectory plugins LSPDFR");
+        Check(DelibHudLayout.ResolvePath(null, null, cd) == wantCwd, "resolve: null location + base -> currentDirectory plugins LSPDFR");
+        Check(DelibHudLayout.ResolvePath("", null, "") == null, "resolve: nothing -> null");
+        Check(DelibHudLayout.ResolvePluginDir("", bd, cd) == System.IO.Path.GetDirectoryName(wantBase), "resolve dir: base fallback");
+        // The test assembly runs from disk, so ResolvePathFor lands next to it; in game LSPDFR gives an empty
+        // location and the base-directory fallback above applies.
+        string liveLoc = typeof(DelibHudLayout).Assembly.Location;
+        string live = DelibHudLayout.ResolvePathFor(typeof(DelibHudLayout).Assembly);
+        string wantLive = string.IsNullOrEmpty(liveLoc) ? System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, plugins + DelibHudLayout.FileName) : System.IO.Path.Combine(System.IO.Path.GetDirectoryName(liveLoc), DelibHudLayout.FileName);
+        Check(live != null && System.IO.Path.IsPathRooted(live) && live == wantLive, "resolve live path: " + live);
     }
 }

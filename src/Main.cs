@@ -37,6 +37,7 @@ namespace DELIB_K9
             CareerService.Start();
             WorldControl.Start();
             Tablet.Initialize();
+            try { string hudDir = HudLayoutBridge.PluginDir; } catch { }   // logs the resolved DELIB_HudLayout.json path once
             Functions.OnOnDutyStateChanged -= OnOnDutyStateChanged;
             Functions.OnOnDutyStateChanged += OnOnDutyStateChanged;
             _running = true;

@@ -26,16 +26,34 @@ namespace DELIB_K9
         private static List<string> _installed = new List<string>();
         private static int _installedAt = int.MinValue / 2;
 
+        /// <summary>
+        /// plugins\LSPDFR. LSPDFR loads plugin DLLs from memory, so Assembly.Location is "" at runtime; the folder then
+        /// comes from the game folder (app base directory, then working directory) plus plugins\LSPDFR.
+        /// </summary>
         internal static string PluginDir
         {
             get
             {
                 if (_dir != null) return _dir;
-                string loc = null;
+                string loc = null, baseDir = null, cwd = null;
                 try { loc = typeof(HudLayoutBridge).Assembly.Location; } catch { }
-                try { _dir = string.IsNullOrEmpty(loc) ? "" : Path.GetDirectoryName(Path.GetFullPath(loc)) ?? ""; } catch { _dir = ""; }
+                try { baseDir = AppDomain.CurrentDomain.BaseDirectory; } catch { }
+                try { cwd = Environment.CurrentDirectory; } catch { }
+                try { _dir = DelibHudLayout.ResolvePluginDir(loc, baseDir, cwd) ?? ""; } catch { _dir = ""; }
+                LogResolvedPath(loc);
                 return _dir;
             }
+        }
+
+        private static void LogResolvedPath(string assemblyLocation)
+        {
+            try
+            {
+                string path = _dir.Length == 0 ? null : Path.Combine(_dir, DelibHudLayout.FileName);
+                Rage.Game.LogTrivial("[DELIB_K9] HUD layout file: " + (path ?? "(unresolved)") + " (assembly location " +
+                    (string.IsNullOrEmpty(assemblyLocation) ? "empty, using the game folder" : "known") + ", exists: " + (path != null && File.Exists(path)) + ")");
+            }
+            catch { }
         }
 
         internal static string LayoutPath
@@ -50,8 +68,32 @@ namespace DELIB_K9
             if (!force && unchecked(now - _installedAt) < 3000) return _installed;
             _installedAt = now;
             string dir = PluginDir;
-            _installed = dir.Length == 0 ? new List<string>() : HudLayoutEditor.InstalledMods(f => File.Exists(Path.Combine(dir, f)));
+            // Installed = the DLL is in plugins\LSPDFR, or the mod's assembly is loaded in this AppDomain.
+            HashSet<string> loaded = LoadedAssemblyNames();
+            var found = new List<string>();
+            foreach (string[] md in HudLayoutEditor.ModDlls)
+            {
+                bool onDisk = false;
+                if (dir.Length > 0) { try { onDisk = File.Exists(Path.Combine(dir, md[1])); } catch { } }
+                string asmName = Path.GetFileNameWithoutExtension(md[1]);
+                if (onDisk || loaded.Contains(asmName)) found.Add(md[0]);
+            }
+            _installed = found;
             return _installed;
+        }
+
+        private static HashSet<string> LoadedAssemblyNames()
+        {
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                foreach (Assembly a in AppDomain.CurrentDomain.GetAssemblies())
+                {
+                    try { names.Add(a.GetName().Name); } catch { }
+                }
+            }
+            catch { }
+            return names;
         }
 
         internal static DelibHudLayout Load() { _cached = DelibHudLayout.Load(LayoutPath); _cachedAt = Environment.TickCount; return _cached; }

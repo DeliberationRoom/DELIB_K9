@@ -229,6 +229,54 @@ namespace DELIB_K9.Core
 
         // ------------------------------------------------------------------ file
 
+
+        /// <summary>
+        /// plugins\LSPDFR folder, resolved like CareerStore.ResolveDataDir. LSPDFR loads plugin DLLs from memory, so
+        /// Assembly.Location is "" at runtime; then the game folder (app base directory, then working directory) plus
+        /// plugins\LSPDFR is used. Returns null when nothing is available.
+        /// </summary>
+        public static string ResolvePluginDir(string assemblyLocation, string baseDirectory, string currentDirectory)
+        {
+            try
+            {
+                if (!string.IsNullOrEmpty(assemblyLocation))
+                {
+                    string dir = Path.GetDirectoryName(Path.GetFullPath(assemblyLocation));
+                    if (!string.IsNullOrEmpty(dir)) return dir;
+                }
+            }
+            catch { }
+            try
+            {
+                if (!string.IsNullOrEmpty(baseDirectory))
+                    return Path.Combine(Path.GetFullPath(baseDirectory), "plugins", "LSPDFR");
+            }
+            catch { }
+            try
+            {
+                if (!string.IsNullOrEmpty(currentDirectory))
+                    return Path.Combine(Path.GetFullPath(currentDirectory), "plugins", "LSPDFR");
+            }
+            catch { }
+            return null;
+        }
+
+        /// <summary>Full path of DELIB_HudLayout.json in the resolved plugins\LSPDFR folder (null when it cannot be resolved).</summary>
+        public static string ResolvePath(string assemblyLocation, string baseDirectory, string currentDirectory)
+        {
+            string dir = ResolvePluginDir(assemblyLocation, baseDirectory, currentDirectory);
+            return string.IsNullOrEmpty(dir) ? null : Path.Combine(dir, FileName);
+        }
+
+        /// <summary>Same, from this assembly's location (often "" when LSPDFR loaded it from memory), AppDomain.CurrentDomain.BaseDirectory and Environment.CurrentDirectory.</summary>
+        public static string ResolvePathFor(System.Reflection.Assembly assembly)
+        {
+            string loc = null, baseDir = null, cwd = null;
+            try { if (assembly != null) loc = assembly.Location; } catch { }
+            try { baseDir = AppDomain.CurrentDomain.BaseDirectory; } catch { }
+            try { cwd = Environment.CurrentDirectory; } catch { }
+            return ResolvePath(loc, baseDir, cwd);
+        }
         /// <summary>DELIB_HudLayout.json in the folder of the given assembly path (plugins\LSPDFR), never the CWD.</summary>
         public static string PathNextTo(string assemblyLocation)
         {
