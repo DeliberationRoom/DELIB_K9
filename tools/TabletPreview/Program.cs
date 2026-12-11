@@ -118,6 +118,29 @@ internal static class Program
         }
     }
 
+    /// <summary>HUD Layout editor over a fake scene: all four mods installed at their defaults, radar being dragged.</summary>
+    private static void SaveHudEdit(string dir, string name, int w, int h)
+    {
+        using (var bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb))
+        using (Graphics g = Graphics.FromImage(bmp))
+        {
+            using (var br = new LinearGradientBrush(new Rectangle(0, 0, w, h), Color.FromArgb(255, 70, 92, 112), Color.FromArgb(255, 30, 36, 44), 90f)) g.FillRectangle(br, 0, 0, w, h);
+            using (var br = new SolidBrush(Color.FromArgb(255, 44, 48, 52))) g.FillRectangle(br, 0, h * 0.62f, w, h * 0.38f);
+            var gfx = new GdiGfx(g);
+            var installed = new List<string> { "bodycam", "callout", "radar", "mdt" };
+            var ed = new HudLayoutEditor(new DelibHudLayout(), installed, w, h, null);
+            float[] rs = DelibHudLayout.NominalSize("radar", w, h);
+            float[] ro = DelibHudLayout.DefaultOrigin("radar", w, h, rs[0], rs[1]);
+            ed.BeginDrag(ro[0] + 20f, ro[1] + 20f);
+            ed.DragTo(ro[0] - 380f, ro[1] - 160f);
+            var v = new HudEditView { ResW = w, ResH = h, Boxes = ed.Snapshot(), Drag = ed.DraggingIndex, Hover = ed.DraggingIndex, Dirty = ed.Dirty,
+                ToolbarHover = HudLayoutEditor.ToolbarSave, CursorOn = true, CursorX = ro[0] - 360f, CursorY = ro[1] - 140f };
+            new HudEditRenderer().Draw(gfx, v);
+            Directory.CreateDirectory(dir);
+            bmp.Save(Path.Combine(dir, name), ImageFormat.Png);
+        }
+    }
+
     private static int Main(string[] args)
     {
         string dir = args.Length > 0 ? args[0] : "out";
@@ -178,6 +201,8 @@ internal static class Program
         Save(dir, "tablet_create.png", cr, w, h);
         Save(dir, "tablet_home_1080p.png", home, 1920, 1080);
         Save(dir, "tablet_settings_1080p.png", set, 1920, 1080);
+        SaveHudEdit(dir, "hud_layout_editor.png", w, h);
+        SaveHudEdit(dir, "hud_layout_editor_1080p.png", 1920, 1080);
 
         // contact sheet 2x3 of 1280x720 thumbs
         string[] names = { "tablet_home.png", "tablet_k9.png", "tablet_settings.png", "tablet_app_bodycam.png", "tablet_record.png", "tablet_create.png" };

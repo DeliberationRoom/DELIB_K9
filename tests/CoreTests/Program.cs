@@ -28,6 +28,8 @@ internal static class Program
         HudLayoutTests();
         TabletHomeTests();
         CareerStoreTests();
+        DelibHudLayoutSharedTests();
+        HudLayoutEditorTests();
         ScrollTests();
         Console.WriteLine("passed " + _pass + ", failed " + _fail);
         return _fail == 0 ? 0 : 1;
@@ -466,5 +468,163 @@ internal static class Program
         float y0 = area.Y + 8f + 2f + 10f;
         Check(TabletLayout.ListHit(area, 0, 16, area.X + 40f, y0) == 0, "hit first row at scroll 0");
         Check(TabletLayout.ListHit(area, 3, 16, area.X + 40f, y0) == 3, "hit row 3 at scroll 3");
+    }
+
+    private static void DelibHudLayoutSharedTests()
+    {
+        // defaults: nothing in the top-left, each slot on screen and apart
+        float W = 2560f, H = 1440f;
+        float[] bs = DelibHudLayout.NominalSize(DelibHudLayout.Bodycam, W, H);
+        float[] cs = DelibHudLayout.NominalSize(DelibHudLayout.Callout, W, H);
+        float[] rs = DelibHudLayout.NominalSize(DelibHudLayout.Radar, W, H);
+        float[] ms = DelibHudLayout.NominalSize(DelibHudLayout.Mdt, W, H);
+        float[] b = DelibHudLayout.DefaultOrigin(DelibHudLayout.Bodycam, W, H, bs[0], bs[1]);
+        float[] c = DelibHudLayout.DefaultOrigin(DelibHudLayout.Callout, W, H, cs[0], cs[1]);
+        float[] r = DelibHudLayout.DefaultOrigin(DelibHudLayout.Radar, W, H, rs[0], rs[1]);
+        float[] m = DelibHudLayout.DefaultOrigin(DelibHudLayout.Mdt, W, H, ms[0], ms[1]);
+        float mg = DelibHudLayout.Margin(H);
+        Check(Near(mg, 32f), "margin scales with height (24 @1080 -> 32 @1440)");
+        Check(Near(b[0] + bs[0], W - mg) && Near(b[1], mg), "bodycam top-right with margin");
+        Check(b[0] > W / 2f, "bodycam not in the top-left (GTA help box)");
+        Check(c[1] >= b[1] + bs[1], "callout card stacked below the bodycam");
+        Check(Near(c[0] + cs[0], W - mg), "callout right-aligned");
+        Check(Near(r[0] + rs[0] / 2f, W / 2f, 1.01) && r[1] + rs[1] <= H - mg, "radar bottom-centre with margin");
+        Check(Near(m[0] + ms[0], W - mg) && m[1] + ms[1] < H - mg + 0.01f, "mdt bottom-right not flush");
+        Check(r[0] + rs[0] <= m[0] || r[1] + rs[1] <= m[1], "radar does not overlap the mdt");
+        Check(c[1] + cs[1] <= m[1], "callout does not overlap the mdt");
+        // 1080p too
+        float[] b2 = DelibHudLayout.DefaultOrigin(DelibHudLayout.Bodycam, 1920f, 1080f, 345f, 107f);
+        Check(Near(b2[0], 1920f - 24f - 345f) && Near(b2[1], 24f), "bodycam default at 1080p");
+
+        // clamping
+        float[] cl = DelibHudLayout.ClampPixels(5000f, -50f, 300f, 100f, 1920f, 1080f);
+        Check(Near(cl[0], 1620f) && Near(cl[1], 0f), "clamp keeps box on screen");
+        float[] big = DelibHudLayout.ClampPixels(10f, 10f, 3000f, 2000f, 1920f, 1080f);
+        Check(Near(big[0], 0f) && Near(big[1], 0f), "oversized box pinned top-left");
+        float[] nan = DelibHudLayout.ClampPixels(float.NaN, float.PositiveInfinity, 10f, 10f, 100f, 100f);
+        Check(Near(nan[0], 0f) && Near(nan[1], 0f), "NaN position -> 0");
+
+        // set / normalize / resolve
+        var l = new DelibHudLayout();
+        Check(!l.Set("unknown", 0.5f, 0.5f), "unknown mod rejected");
+        Check(!l.Set(DelibHudLayout.Radar, float.NaN, 0.1f), "NaN rejected");
+        Check(l.Set("RADAR", 1.7f, -0.2f), "set clamps");
+        float nx, ny;
+        Check(l.TryGet("radar", out nx, out ny) && Near(nx, 1f) && Near(ny, 0f), "clamped to [0,1], case-insensitive");
+        float[] res = l.Resolve(DelibHudLayout.Radar, 1920f, 1080f, 300f, 100f);
+        Check(Near(res[0], 1620f) && Near(res[1], 0f), "resolve keeps the overlay on screen");
+        float[] n = DelibHudLayout.ToNormalized(960f, 540f, 100f, 50f, 1920f, 1080f);
+        Check(Near(n[0], 0.5f) && Near(n[1], 0.5f), "normalize");
+        l.Set(DelibHudLayout.Mdt, 0.25f, 0.75f);
+        float[] mr = l.Resolve(DelibHudLayout.Mdt, 2560f, 1440f, 100f, 100f);
+        Check(Near(mr[0], 640f) && Near(mr[1], 1080f), "resolve scales to any resolution");
+        float[] dflt = l.Resolve(DelibHudLayout.Bodycam, W, H, bs[0], bs[1]);
+        Check(Near(dflt[0], b[0]) && Near(dflt[1], b[1]), "missing entry -> default");
+        Check(DelibHudLayout.ResolveOrDefault(null, DelibHudLayout.Bodycam, W, H, bs[0], bs[1])[1] == b[1], "null layout -> default");
+
+        // json round trip + tolerance
+        string json = l.ToJson();
+        DelibHudLayout back = DelibHudLayout.Parse(json);
+        Check(back.Schema == DelibHudLayout.SchemaVersion && back.Count == 2, "round trip count/schema: " + json);
+        Check(back.TryGet(DelibHudLayout.Mdt, out nx, out ny) && Near(nx, 0.25f, 1e-4) && Near(ny, 0.75f, 1e-4), "round trip values");
+        Check(json.Contains("\"schema\": 1") && json.Contains("\"mods\""), "json has schema + mods");
+        Check(DelibHudLayout.Parse(null).Count == 0 && DelibHudLayout.Parse("").Count == 0, "empty -> no entries");
+        Check(DelibHudLayout.Parse("{ not json").Count == 0, "garbage -> no entries");
+        Check(DelibHudLayout.Parse("[1,2]").Count == 0, "array root -> no entries");
+        DelibHudLayout odd = DelibHudLayout.Parse("{\"schema\":1,\"mods\":{\"bodycam\":{\"x\":0.1,\"y\":\"bad\"},\"callout\":{\"x\":2e-1,\"y\":0.3,\"extra\":[true,null]},\"zzz\":{\"x\":0.5,\"y\":0.5}}}");
+        Check(odd.Count == 1 && odd.Has("callout") && !odd.Has("bodycam"), "bad values / unknown mods skipped");
+        Check(new DelibHudLayout().ToJson().Contains("\"mods\": {}"), "empty layout json");
+
+        // atomic file save / load + watcher
+        string dir = Path.Combine(Path.GetTempPath(), "delib_hud_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string path = DelibHudLayout.PathNextTo(Path.Combine(dir, "DELIB_K9.dll"));
+            Check(path == Path.Combine(dir, DelibHudLayout.FileName), "path next to the dll");
+            Check(DelibHudLayout.Load(path).Count == 0, "missing file -> empty");
+            var w = new DelibHudLayoutWatcher(path, 100);
+            Check(w.Poll(1000), "first poll publishes (empty)");
+            Check(!w.Poll(1050), "poll throttled");
+            DelibHudLayout.SaveAtomic(path, l);
+            Check(File.Exists(path) && !File.Exists(path + ".tmp"), "saved, no tmp left");
+            Check(DelibHudLayout.Load(path).Count == 2, "load saved");
+            Check(w.Poll(1200) && w.Current.Has(DelibHudLayout.Mdt), "watcher picks up the new file");
+            Check(!w.Poll(1400), "unchanged file -> no reload");
+            var l2 = new DelibHudLayout(); l2.Set(DelibHudLayout.Callout, 0.6f, 0.2f);
+            DelibHudLayout.SaveAtomic(path, l2);
+            File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddSeconds(5));
+            Check(w.Poll(1600) && w.Current.Has(DelibHudLayout.Callout) && !w.Current.Has(DelibHudLayout.Mdt), "replace over an existing file + reload");
+            File.Delete(path);
+            Check(w.Poll(1800) && w.Current.Count == 0, "deleted file -> defaults");
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+
+        // size report
+        DelibHudReport.Report(float.NaN, 5f);
+        DelibHudReport.Report(320f, 140f);
+        float[] sz = DelibHudReport.GetSize();
+        Check(sz != null && Near(sz[0], 320f) && Near(sz[1], 140f), "size report");
+    }
+
+    private static void HudLayoutEditorTests()
+    {
+        var present = new HashSet<string> { "DELIB_Bodycam.dll", "PoliceComputer.dll", "DELIB_SpeedEnforcement.dll" };
+        List<string> inst = HudLayoutEditor.InstalledMods(f => present.Contains(f));
+        Check(inst.Count == 3 && inst.Contains("bodycam") && inst.Contains("mdt") && inst.Contains("radar") && !inst.Contains("callout"), "installed detection");
+        Check(HudLayoutEditor.InstalledMods(null).Count == 0, "null exists -> none");
+        Check(HudLayoutEditor.InstalledMods(f => { throw new IOException(); }).Count == 0, "throwing exists -> none");
+
+        var saved = new DelibHudLayout();
+        saved.Set(DelibHudLayout.Mdt, 0.1f, 0.1f);
+        saved.Set(DelibHudLayout.Callout, 0.3f, 0.3f);   // not installed: must survive saves untouched
+        var ed = new HudLayoutEditor(saved, inst, 1920f, 1080f, mod => mod == "radar" ? new[] { 340f, 200f } : null);
+        Check(ed.Boxes.Count == 3, "only installed mods get boxes");
+        HudEditBox radar = null, mdt = null, body = null;
+        foreach (HudEditBox bx in ed.Boxes) { if (bx.Mod == "radar") radar = bx; if (bx.Mod == "mdt") mdt = bx; if (bx.Mod == "bodycam") body = bx; }
+        Check(radar != null && Near(radar.W, 340f) && Near(radar.H, 200f), "reported size used");
+        Check(mdt != null && Near(mdt.X, 192f) && Near(mdt.Y, 108f) && mdt.Custom, "saved position used");
+        Check(body != null && !body.Custom && body.X > 960f, "default position for unsaved mod");
+
+        Check(!ed.BeginDrag(5f, 1075f), "empty space does not drag");
+        float rx0 = radar.X, ry0 = radar.Y;
+        Check(ed.BeginDrag(rx0 + 10f, ry0 + 10f), "grab radar");
+        Check(ed.DragTo(rx0 + 110f, ry0 - 90f), "drag moves");
+        HudEditBox r2 = ed.Snapshot()[ed.DraggingIndex];
+        Check(Near(r2.X, rx0 + 100f) && Near(r2.Y, ry0 - 100f), "grab offset kept");
+        ed.DragTo(99999f, 99999f);
+        r2 = ed.Snapshot()[ed.DraggingIndex];
+        Check(Near(r2.X + r2.W, 1920f) && Near(r2.Y + r2.H, 1080f), "drag clamped to screen");
+        ed.EndDrag();
+        Check(ed.DraggingIndex == -1 && ed.Dirty, "drag end, dirty");
+
+        DelibHudLayout outL = ed.ToLayout(saved);
+        float nx, ny;
+        Check(outL.TryGet("radar", out nx, out ny) && Near(nx, (1920f - 340f) / 1920f, 1e-4) && Near(ny, (1080f - 200f) / 1080f, 1e-4), "dragged box saved normalized");
+        Check(outL.Has("mdt") && outL.Has("callout") && !outL.Has("bodycam"), "untouched + uninstalled entries kept, default stays default");
+
+        ed.ResetDefaults();
+        DelibHudLayout reset = ed.ToLayout(outL);
+        Check(!reset.Has("radar") && !reset.Has("mdt") && !reset.Has("bodycam") && reset.Has("callout"), "reset removes installed entries only");
+        foreach (HudEditBox bx in ed.Boxes)
+        {
+            float[] d = DelibHudLayout.DefaultOrigin(bx.Mod, 1920f, 1080f, bx.W, bx.H);
+            Check(Near(bx.X, d[0]) && Near(bx.Y, d[1]), "reset box at default: " + bx.Mod);
+        }
+
+        // toolbar
+        float[] tb = HudLayoutEditor.Toolbar(2560f, 1440f);
+        Check(Near(tb[0] + tb[2] / 2f, 1280f, 1.01) && tb[1] > 0f && tb[1] < 40f, "toolbar top-centre");
+        for (int i = 0; i < 3; i++)
+        {
+            float[] bb = HudLayoutEditor.ToolbarButton(i, 2560f, 1440f);
+            Check(bb[0] >= tb[0] && bb[0] + bb[2] <= tb[0] + tb[2] + 0.5f && bb[1] + bb[3] <= tb[1] + tb[3] + 0.5f, "button inside toolbar " + i);
+            Check(HudLayoutEditor.ToolbarHit(bb[0] + bb[2] / 2f, bb[1] + bb[3] / 2f, 2560f, 1440f) == i, "button hit " + i);
+        }
+        Check(HudLayoutEditor.ToolbarHit(5f, 1400f, 2560f, 1440f) == HudLayoutEditor.ToolbarNone, "miss toolbar");
+        Check(HudLayoutEditor.InToolbar(tb[0] + 2f, tb[1] + 2f, 2560f, 1440f), "in toolbar");
+
+        var none = new HudLayoutEditor(null, new List<string>(), 0f, float.NaN, null);
+        Check(none.Boxes.Count == 0 && Near(none.ResW, 1920f) && Near(none.ResH, 1080f), "empty editor safe defaults");
     }
 }

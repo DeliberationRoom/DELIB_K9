@@ -63,6 +63,18 @@ namespace DELIB_K9
         private static bool _followSel = true;
         private static int _wheelAccum;
         private static int _homeWheelPage = -1;   // >= 0 while the wheel has turned the home grid to another page
+        // Screen size, read on the fiber only (the render thread must never call Game.Resolution).
+        private static float _resW = 1920f, _resH = 1080f;
+
+        // HUD Layout editor (Settings > HUD LAYOUT > Edit HUD Layout): while active the tablet frame is hidden and the
+        // installed DELIB HUD mods are shown as draggable frames with a Save / Cancel / Reset Defaults toolbar.
+        private static HudLayoutEditor _hudEdit;
+        private static DelibHudLayout _hudEditBase;
+        private static volatile HudEditView _editView;
+        private static int _editHover = -1, _editToolbarHover = HudLayoutEditor.ToolbarNone;
+        private static string _editStatus = "";
+        private static int _editStatusUntil;
+        private static readonly HudEditRenderer EditRenderer = new HudEditRenderer();
 
         // K9 creation
         private static string _cName = "";
@@ -160,6 +172,13 @@ namespace DELIB_K9
                     if (_keyboard) { _cursorOn = false; GameFiber.Yield(); continue; }
                     if (Main.IsInputBlocked()) { _open = false; break; }
                     DisableControls();
+                    ReadResolution();
+                    if (_hudEdit != null)
+                    {
+                        HudEditTick();
+                        GameFiber.Yield();
+                        continue;
+                    }
 
                     if (_pendingAppId != null)
                     {
@@ -192,6 +211,9 @@ namespace DELIB_K9
                 _keyboard = false;
                 _cursorOn = false;
                 _view = null;
+                _hudEdit = null;
+                _hudEditBase = null;
+                _editView = null;
                 SuppressOverlays(false);
             }
         }
@@ -671,6 +693,8 @@ namespace DELIB_K9
             items.Add(Cyc("Night Length (21:00-06:00)", "<  " + ClockRules.PresetLabel(s.NightLengthPreset, false, WorldControl.GameDefaultMs) + "  >",
                 d => WorldControl.SetNightPreset(ClockRules.NextPreset(ClockRules.NightPresets, s.NightLengthPreset, d))));
 
+            AddHudLayoutItems(items);
+
             List<RegisteredToggle> toggles = Registry.Toggles();
             if (toggles.Count > 0)
             {
@@ -687,6 +711,152 @@ namespace DELIB_K9
                 }
             }
             return items;
+        }
+
+        // =====================================================================================
+        // HUD Layout editor
+        // =====================================================================================
+
+        private static void AddHudLayoutItems(List<TabletItem> items)
+        {
+            List<string> installed = HudLayoutBridge.Installed(false);
+            items.Add(Header("HUD LAYOUT", installed.Count + " of " + DelibHudLayout.Mods.Length + " HUD mods installed"));
+            if (installed.Count == 0)
+            {
+                items.Add(Info("No DELIB HUD mods found in plugins\\LSPDFR.", "", "muted"));
+                return;
+            }
+            DelibHudLayout saved = HudLayoutBridge.LoadCached();
+            foreach (string mod in installed)
+                items.Add(Info(DelibHudLayout.DisplayName(mod), saved.Has(mod) ? "Custom spot" : "Default spot"));
+            var missing = new List<string>();
+            foreach (string mod in DelibHudLayout.Mods)
+                if (!installed.Contains(mod)) missing.Add(DelibHudLayout.DisplayName(mod));
+            if (missing.Count > 0) items.Add(Info("Not installed: " + string.Join(", ", missing.ToArray()), "", "muted"));
+            items.Add(Act("Edit HUD Layout", BeginHudEdit, "drag on screen", "gold"));
+        }
+
+        private static void ReadResolution()
+        {
+            try
+            {
+                Size r = Game.Resolution;
+                if (r.Width >= 320 && r.Height >= 240) { _resW = r.Width; _resH = r.Height; }
+            }
+            catch { }
+        }
+
+        private static void BeginHudEdit()
+        {
+            List<string> installed = HudLayoutBridge.Installed(true);
+            if (installed.Count == 0) { SetStatus("No DELIB HUD mods installed."); return; }
+            ReadResolution();
+            _hudEditBase = HudLayoutBridge.Load();
+            _hudEdit = new HudLayoutEditor(_hudEditBase, installed, _resW, _resH, mod => HudLayoutBridge.ReportedSize(mod));
+            _editHover = -1;
+            _editToolbarHover = HudLayoutEditor.ToolbarNone;
+            _editStatus = "";
+            _leftWasDown = true;          // the click that pressed the button never grabs a box
+            _view = null;
+            // Show the real overlays underneath while editing; they are hidden again when the tablet comes back.
+            SuppressOverlays(false);
+            BuildEditView();
+        }
+
+        private static void EndHudEdit(string status)
+        {
+            _hudEdit = null;
+            _hudEditBase = null;
+            _editView = null;
+            _leftWasDown = true;
+            SuppressOverlays(true);
+            if (_screen != TabletScreen.Settings) Go(TabletScreen.Settings);
+            if (!string.IsNullOrEmpty(status)) SetStatus(status);
+            Rebuild();
+        }
+
+        private static void SetEditStatus(string text)
+        {
+            _editStatus = text ?? "";
+            _editStatusUntil = Environment.TickCount + 3000;
+        }
+
+        private static void SaveHudEdit(bool stay)
+        {
+            HudLayoutEditor ed = _hudEdit;
+            if (ed == null) return;
+            DelibHudLayout layout = ed.ToLayout(_hudEditBase);
+            string err;
+            if (!HudLayoutBridge.Save(layout, out err))
+            {
+                K9Ui.PlayFrontend("ERROR", "HUD_FRONTEND_DEFAULT_SOUNDSET");
+                SetEditStatus("Could not save the layout: " + err);
+                return;
+            }
+            ed.MarkSaved();
+            _hudEditBase = layout;
+            K9Ui.PlayFrontend("SELECT", "HUD_FRONTEND_DEFAULT_SOUNDSET");
+            if (stay) SetEditStatus("Defaults restored and saved.");
+            else EndHudEdit("HUD layout saved.");
+        }
+
+        /// <summary>One fiber tick of the editor: cursor, drag, toolbar and keys. Never touches the render thread.</summary>
+        private static void HudEditTick()
+        {
+            HudLayoutEditor ed = _hudEdit;
+            if (ed == null) return;
+            bool enter = Hit(KEnter, false), back = Hit(KBack, false) | Hit(KEsc, false);
+            Hit(KUp, false); Hit(KDown, false); Hit(KLeft, false); Hit(KRight, false);
+            if (back) { K9Ui.PlayFrontend("BACK", "HUD_FRONTEND_DEFAULT_SOUNDSET"); EndHudEdit("HUD layout unchanged."); return; }
+            if (enter) { SaveHudEdit(false); return; }
+
+            float mx, my;
+            try
+            {
+                NativeFunction.CallByHash<int>(SetMouseCursorActiveThisFrame);
+                mx = NativeFunction.Natives.GET_CONTROL_NORMAL<float>(0, 239) * _resW;
+                my = NativeFunction.Natives.GET_CONTROL_NORMAL<float>(0, 240) * _resH;
+                _curX = mx; _curY = my; _cursorOn = true;
+            }
+            catch { _cursorOn = false; BuildEditView(); return; }
+            bool left = false;
+            try { left = Game.GetMouseState().IsLeftButtonDown; } catch { }
+            bool click = left && !_leftWasDown;
+            bool release = !left && _leftWasDown;
+            _leftWasDown = left;
+
+            _editToolbarHover = HudLayoutEditor.ToolbarHit(mx, my, ed.ResW, ed.ResH);
+            if (click)
+            {
+                if (_editToolbarHover == HudLayoutEditor.ToolbarSave) { SaveHudEdit(false); return; }
+                if (_editToolbarHover == HudLayoutEditor.ToolbarCancel) { K9Ui.PlayFrontend("BACK", "HUD_FRONTEND_DEFAULT_SOUNDSET"); EndHudEdit("HUD layout unchanged."); return; }
+                if (_editToolbarHover == HudLayoutEditor.ToolbarReset) { ed.ResetDefaults(); SaveHudEdit(true); BuildEditView(); return; }
+                if (!HudLayoutEditor.InToolbar(mx, my, ed.ResW, ed.ResH) && ed.BeginDrag(mx, my)) K9Ui.PlayFrontend("NAV_UP_DOWN", "HUD_FRONTEND_DEFAULT_SOUNDSET");
+            }
+            else if (left && ed.DraggingIndex >= 0) ed.DragTo(mx, my);
+            if (release) ed.EndDrag();
+            _editHover = ed.DraggingIndex >= 0 ? ed.DraggingIndex : ed.HitTest(mx, my);
+            BuildEditView();
+        }
+
+        private static void BuildEditView()
+        {
+            HudLayoutEditor ed = _hudEdit;
+            if (ed == null) { _editView = null; return; }
+            _editView = new HudEditView
+            {
+                ResW = ed.ResW,
+                ResH = ed.ResH,
+                Boxes = ed.Snapshot(),
+                Hover = _editHover,
+                Drag = ed.DraggingIndex,
+                ToolbarHover = _editToolbarHover,
+                Dirty = ed.Dirty,
+                Status = unchecked(Environment.TickCount - _editStatusUntil) < 0 ? _editStatus : "",
+                CursorX = _curX,
+                CursorY = _curY,
+                CursorOn = _cursorOn,
+            };
         }
 
         private static string WeatherLabel(string id)
@@ -767,6 +937,8 @@ namespace DELIB_K9
                 Clock = WorldControl.ClockText,
                 Date = WorldControl.DateText,
                 CloseKey = Config.TabletKey.ToString(),
+                ResW = _resW,
+                ResH = _resH,
             };
             v.Card = BuildCard();
             v.Tiles = Tiles();
@@ -848,6 +1020,27 @@ namespace DELIB_K9
         private static void Render(object sender, GraphicsEventArgs e)
         {
             int now = Environment.TickCount;
+            HudEditView ev = _editView;
+            if (_open && ev != null && !_keyboard)
+            {
+                // HUD Layout editor owns the screen; the tablet frame is hidden until it closes.
+                _wasVisible = false;
+                _ghost = null;
+                try
+                {
+                    lock (Gfx.Lock)
+                    {
+                        Gfx.Begin(e.Graphics);
+                        EditRenderer.Draw(Gfx, ev);
+                    }
+                }
+                catch (AccessViolationException) { }
+                catch (Exception ex)
+                {
+                    if (!_renderFailLogged) { _renderFailLogged = true; Game.LogTrivial("[DELIB_K9] HUD layout editor render failed: " + ex); }
+                }
+                return;
+            }
             TabletView v = _view;
             float anim;
             if (_open)
@@ -871,12 +1064,13 @@ namespace DELIB_K9
             }
             try
             {
-                Size res = Game.Resolution;
+                // Render thread: screen size comes from the view the fiber built (no Game.Resolution here).
+                float rw = v.ResW >= 320f ? v.ResW : 1920f, rh = v.ResH >= 240f ? v.ResH : 1080f;
                 lock (Gfx.Lock)
                 {
                     Gfx.Begin(e.Graphics);
                     bool cur = _open && _cursorOn && !_keyboard;
-                    Renderer.Draw(Gfx, v, res.Width, res.Height, anim, now, _curX, _curY, cur);
+                    Renderer.Draw(Gfx, v, rw, rh, anim, now, _curX, _curY, cur);
                 }
             }
             catch (AccessViolationException) { }

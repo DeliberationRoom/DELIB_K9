@@ -13,6 +13,9 @@
     <Compile Include="../../src/Tablet/TabletRenderer.cs" />
     <Compile Include="../../src/Tablet/TabletSymbols.cs" />
     <Compile Include="../../src/Core/TabletLayout.cs" />
+    <Compile Include="../../src/Core/DelibHudLayout.cs" />
+    <Compile Include="../../src/Core/HudLayoutEditor.cs" />
+    <Compile Include="../../src/Tablet/HudEditRenderer.cs" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="All" />
     <Reference Include="System.Drawing" />
   </ItemGroup>

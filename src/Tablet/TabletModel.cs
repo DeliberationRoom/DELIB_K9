@@ -62,5 +62,6 @@ namespace DELIB_K9
         public string BackLabel = "Home";   // app header button: "Home", or the parent app (e.g. "K9 Unit")
         public int HoverZone;               // mouse hover: 0 none, 1 header Home/back button, 2 home bar, 3 home K9 widget
         public int HomePage;                // home grid page when nothing is selected
+        public float ResW = 1920f, ResH = 1080f;   // screen size read on the fiber (render thread never calls Game.Resolution)
     }
 }
