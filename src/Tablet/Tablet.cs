@@ -58,6 +58,11 @@ namespace DELIB_K9
         private static float _lastMx = -1f, _lastMy = -1f;
         private static bool _leftWasDown = true;
         private static int _hoverZone;
+        // Wheel scrolling: the list keeps its own scroll offset; keyboard navigation pulls it back to the selection.
+        private static int _scroll;
+        private static bool _followSel = true;
+        private static int _wheelAccum;
+        private static int _homeWheelPage = -1;   // >= 0 while the wheel has turned the home grid to another page
 
         // K9 creation
         private static string _cName = "";
@@ -145,6 +150,8 @@ namespace DELIB_K9
                 BodycamBridge.Refresh(true);
                 SuppressOverlays(true);
                 _leftWasDown = true;          // a click still held from opening never activates anything
+                _scroll = 0; _followSel = true; _wheelAccum = 0; _homeWheelPage = -1;
+                try { Game.GetMouseState(); } catch { }   // prime the wheel delta so an old notch is not replayed
                 _lastMx = _lastMy = -1f;
                 _hoverZone = 0;
                 Rebuild();
@@ -221,13 +228,7 @@ namespace DELIB_K9
             try { left = Game.GetMouseState().IsLeftButtonDown; } catch { }
             bool click = left && !_leftWasDown;
             _leftWasDown = left;
-            int wheel = 0;
-            try
-            {
-                if (NativeFunction.Natives.IS_DISABLED_CONTROL_JUST_PRESSED<bool>(0, 241) || NativeFunction.Natives.IS_CONTROL_JUST_PRESSED<bool>(0, 241)) wheel = -1;
-                else if (NativeFunction.Natives.IS_DISABLED_CONTROL_JUST_PRESSED<bool>(0, 242) || NativeFunction.Natives.IS_CONTROL_JUST_PRESSED<bool>(0, 242)) wheel = 1;
-            }
-            catch { }
+            int wheel = ReadWheel();
             if (!moved && !click && wheel == 0) return false;
 
             float lx, ly;
@@ -238,14 +239,20 @@ namespace DELIB_K9
             if (_screen == TabletScreen.Home)
             {
                 List<TabletTile> tiles = Tiles();
-                int page = TabletLayout.PageOf(_sel);
+                int pages = TabletLayout.HomePages(tiles.Count);
+                int page = _homeWheelPage >= 0 ? Math.Min(_homeWheelPage, pages - 1) : TabletLayout.PageOf(_sel);
+                if (wheel != 0 && pages > 1)
+                {
+                    int np = Math.Max(0, Math.Min(pages - 1, page + wheel));
+                    if (np != page) { _homeWheelPage = np; page = np; changed = true; }
+                }
                 int hit = TabletLayout.HomeHit(lx, ly, tiles.Count, page);
                 if (TabletLayout.K9Widget.Contains(lx, ly)) zone = 3;
                 else if (TabletLayout.HomeBarHit.Contains(lx, ly)) zone = 2;
-                if (moved && hit >= 0 && hit != _sel) { _sel = hit; changed = true; }
+                if (moved && hit >= 0 && hit != _sel) { _sel = hit; _homeWheelPage = -1; changed = true; }
                 if (click)
                 {
-                    if (hit >= 0) { K9Ui.PlayFrontend("SELECT", "HUD_FRONTEND_DEFAULT_SOUNDSET"); _sel = hit; OpenTile(tiles[hit]); zone = 0; changed = true; }
+                    if (hit >= 0) { K9Ui.PlayFrontend("SELECT", "HUD_FRONTEND_DEFAULT_SOUNDSET"); _sel = hit; _homeWheelPage = -1; OpenTile(tiles[hit]); zone = 0; changed = true; }
                     else if (zone == 3) { K9Ui.PlayFrontend("SELECT", "HUD_FRONTEND_DEFAULT_SOUNDSET"); Go(TabletScreen.K9); zone = 0; changed = true; }
                 }
             }
@@ -257,10 +264,16 @@ namespace DELIB_K9
                 TabletView view = _view;
                 int scroll = view != null && view.Screen == _screen ? view.Scroll : 0;
                 List<TabletItem> items = (moved || click || wheel != 0) ? BuildItems() : null;
+                // Wheel anywhere over the tablet scrolls its list (the side list on the K9 screen, the full list elsewhere).
+                if (wheel != 0 && items != null && lx >= 0f && ly >= 0f && lx <= TabletLayout.ScreenW && ly <= TabletLayout.ScreenH)
+                {
+                    int visible = Math.Max(3, TabletLayout.ListRows(area.H));
+                    int ns = TabletLayout.ScrollBy(scroll, wheel, TabletLayout.WheelRows, items.Count, visible);
+                    if (ns != scroll) { _scroll = ns; _followSel = false; scroll = ns; changed = true; }
+                }
                 int idx = items == null ? -1 : TabletLayout.ListHit(area, scroll, items.Count, lx, ly);
                 if (idx >= 0 && !items[idx].Selectable) idx = -1;
                 if (moved && idx >= 0 && idx != _sel) { _sel = idx; changed = true; }
-                if (wheel != 0 && items != null && items.Count > 0) { ClampSelection(items, wheel); Move(items, wheel); changed = true; }
                 if (click)
                 {
                     if (zone == 1) { K9Ui.PlayFrontend("BACK", "HUD_FRONTEND_DEFAULT_SOUNDSET"); Back(); zone = 0; changed = true; }
@@ -280,6 +293,38 @@ namespace DELIB_K9
             }
             if (zone != _hoverZone) { _hoverZone = zone; changed = true; }
             return changed;
+        }
+
+        /// <summary>
+        /// Mouse wheel notches this frame, positive = wheel down (scroll toward the end of the list). Reads RAGE's raw
+        /// wheel delta first (the cursor scroll controls 241/242 do not fire reliably while the tablet blocks controls),
+        /// then falls back to the cursor scroll and weapon-scroll controls, including their disabled state.
+        /// </summary>
+        private static int ReadWheel()
+        {
+            int up = 0;
+            try
+            {
+                int delta = Game.GetMouseState().MouseWheelDelta;
+                up = TabletLayout.WheelNotches(delta, ref _wheelAccum);
+            }
+            catch { }
+            if (up == 0)
+            {
+                try
+                {
+                    // 241/242 cursor scroll up/down, 15/17 weapon wheel prev / select previous weapon (wheel up), 14/16 next (wheel down)
+                    if (Pressed(241) || Pressed(15) || Pressed(17)) up = 1;
+                    else if (Pressed(242) || Pressed(14) || Pressed(16)) up = -1;
+                }
+                catch { }
+            }
+            return -up;
+        }
+
+        private static bool Pressed(int control)
+        {
+            return NativeFunction.Natives.IS_DISABLED_CONTROL_JUST_PRESSED<bool>(0, control) || NativeFunction.Natives.IS_CONTROL_JUST_PRESSED<bool>(0, control);
         }
 
         /// <summary>Backspace / Esc / header button: up one level, Home closes.</summary>
@@ -319,6 +364,7 @@ namespace DELIB_K9
             bool enter = Hit(KEnter, false), back = Hit(KBack, false) | Hit(KEsc, false);
             if (!(up || down || left || right || enter || back)) return false;
             if (up || down || left || right) K9Ui.PlayFrontend("NAV_UP_DOWN", "HUD_FRONTEND_DEFAULT_SOUNDSET");
+            if (up || down || left || right || enter) { _followSel = true; _homeWheelPage = -1; }
             if (enter) K9Ui.PlayFrontend("SELECT", "HUD_FRONTEND_DEFAULT_SOUNDSET");
             if (back) K9Ui.PlayFrontend("BACK", "HUD_FRONTEND_DEFAULT_SOUNDSET");
 
@@ -392,6 +438,7 @@ namespace DELIB_K9
             TabletScreen from = _screen;
             _screen = screen;
             _hoverZone = 0;
+            _scroll = 0; _followSel = true; _homeWheelPage = -1;
             _sel = 0;
             _cConfirm = false;
             if (screen == TabletScreen.Settings)
@@ -766,19 +813,23 @@ namespace DELIB_K9
                     if (it.Kind == TabletKind.Cycle) it.Chip = TabletLayout.CycleChip(it.Value);
                 if (v.Items.Count > 0) ClampSelection(v.Items, 1);
                 int visible = Math.Max(3, _listRowsVisible);
-                int scroll = _view != null && _view.Screen == _screen ? _view.Scroll : 0;
-                if (_sel < scroll) scroll = _sel;
-                if (_sel >= scroll + visible) scroll = _sel - visible + 1;
-                // Keep a header directly above the selection visible when possible.
-                if (scroll > 0 && scroll == _sel && v.Items[scroll - 1].Kind == TabletKind.Header) scroll--;
-                if (scroll > Math.Max(0, v.Items.Count - visible)) scroll = Math.Max(0, v.Items.Count - visible);
+                int scroll;
+                if (_followSel)
+                {
+                    int prev = _view != null && _view.Screen == _screen ? _view.Scroll : 0;
+                    // Keep a header directly above the selection visible when possible.
+                    bool headerAbove = _sel > 0 && _sel < v.Items.Count && v.Items[_sel - 1].Kind == TabletKind.Header;
+                    scroll = TabletLayout.FollowSelection(prev, _sel, v.Items.Count, visible, headerAbove);
+                }
+                else scroll = TabletLayout.ClampScroll(_scroll, v.Items.Count, visible);   // wheel scrolled away from the selection
+                _scroll = scroll;
                 v.Scroll = scroll;
                 v.Adjust = v.Items.Count > 0 && _sel < v.Items.Count && v.Items[_sel].Kind == TabletKind.Cycle;
             }
             v.Selected = _sel;
             v.BackLabel = _screen == TabletScreen.K9Record || _screen == TabletScreen.K9Create ? "K9 Unit" : "Home";
             v.HoverZone = _hoverZone;
-            v.HomePage = TabletLayout.PageOf(_sel);
+            v.HomePage = _homeWheelPage >= 0 ? Math.Min(_homeWheelPage, TabletLayout.HomePages(v.Tiles.Count) - 1) : TabletLayout.PageOf(_sel);
             _view = v;
         }
 

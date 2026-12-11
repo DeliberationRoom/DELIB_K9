@@ -439,7 +439,7 @@ namespace DELIB_K9
 
             int count = v.Tiles.Count;
             int sel = v.NavFocus - 1;
-            int page = sel >= 0 ? TabletLayout.PageOf(sel) : Math.Max(0, v.HomePage);
+            int page = Math.Max(0, v.HomePage);   // follows the selection, or the page the wheel turned to
             int first = page * TabletLayout.PerPage, last = Math.Min(count, first + TabletLayout.PerPage);
             for (int i = first; i < last; i++)
             {

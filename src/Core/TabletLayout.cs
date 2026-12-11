@@ -181,6 +181,49 @@ namespace DELIB_K9.Core
             ly = (py - oy) / u;
         }
 
+        /// <summary>Rows moved per mouse-wheel notch.</summary>
+        public const int WheelRows = 3;
+
+        /// <summary>Largest scroll offset for a list of 'count' rows showing 'visible' rows.</summary>
+        public static int MaxScroll(int count, int visible) { return Math.Max(0, count - Math.Max(1, visible)); }
+
+        /// <summary>Clamps a scroll offset into [0, MaxScroll].</summary>
+        public static int ClampScroll(int scroll, int count, int visible)
+        {
+            return Math.Max(0, Math.Min(scroll, MaxScroll(count, visible)));
+        }
+
+        /// <summary>Scroll offset after turning the wheel 'notches' (positive = wheel down = toward the end), 'step' rows each.</summary>
+        public static int ScrollBy(int scroll, int notches, int step, int count, int visible)
+        {
+            return ClampScroll(scroll + notches * Math.Max(1, step), count, visible);
+        }
+
+        /// <summary>Scroll offset that keeps row 'sel' visible (keyboard navigation), keeping a header right above it when possible.</summary>
+        public static int FollowSelection(int scroll, int sel, int count, int visible, bool headerAbove)
+        {
+            scroll = ClampScroll(scroll, count, visible);
+            if (sel < 0) return scroll;
+            if (sel < scroll) scroll = sel;
+            if (sel >= scroll + visible) scroll = sel - visible + 1;
+            if (headerAbove && scroll > 0 && scroll == sel) scroll--;
+            return ClampScroll(scroll, count, visible);
+        }
+
+        /// <summary>
+        /// Whole wheel notches from a raw wheel delta (Windows units: 120 per notch, positive = wheel up), accumulating
+        /// fractions in 'accum'. Small values (|delta| < 10) are treated as whole notches already. Positive = wheel up.
+        /// </summary>
+        public static int WheelNotches(int delta, ref int accum)
+        {
+            if (delta == 0) return 0;
+            if (Math.Abs(delta) < 10) return Math.Sign(delta);
+            accum += delta;
+            int n = accum / 120;
+            accum -= n * 120;
+            return n;
+        }
+
         /// <summary>List item index under a logical point for a list panel at 'area' scrolled to 'scroll', or -1.</summary>
         public static int ListHit(LRect area, int scroll, int count, float lx, float ly)
         {

@@ -28,6 +28,7 @@ internal static class Program
         HudLayoutTests();
         TabletHomeTests();
         CareerStoreTests();
+        ScrollTests();
         Console.WriteLine("passed " + _pass + ", failed " + _fail);
         return _fail == 0 ? 0 : 1;
     }
@@ -428,5 +429,42 @@ internal static class Program
             Check(!r.Migrated && !r.Career.Created, "empty legacy not migrated");
         }
         finally { try { Directory.Delete(root, true); } catch { } }
+    }
+
+    private static void ScrollTests()
+    {
+        Check(TabletLayout.ListRows(TabletLayout.ContentH) == 12, "12 rows visible");
+        Check(TabletLayout.MaxScroll(12, 12) == 0 && TabletLayout.MaxScroll(10, 12) == 0, "no scroll when all fits");
+        Check(TabletLayout.MaxScroll(16, 12) == 4, "16 rows -> max scroll 4");
+        Check(TabletLayout.ClampScroll(-3, 16, 12) == 0 && TabletLayout.ClampScroll(9, 16, 12) == 4 && TabletLayout.ClampScroll(2, 16, 12) == 2, "clamp scroll");
+        Check(TabletLayout.ScrollBy(0, 1, 3, 16, 12) == 3, "wheel down one notch = 3 rows");
+        Check(TabletLayout.ScrollBy(3, 1, 3, 16, 12) == 4, "wheel stops at the end");
+        Check(TabletLayout.ScrollBy(4, -1, 3, 16, 12) == 1, "wheel up one notch");
+        Check(TabletLayout.ScrollBy(1, -1, 3, 16, 12) == 0, "wheel stops at the top");
+        Check(TabletLayout.ScrollBy(0, 1, 3, 8, 12) == 0, "wheel does nothing when list fits");
+        // follow selection (keyboard)
+        Check(TabletLayout.FollowSelection(0, 5, 16, 12, false) == 0, "selection inside view keeps scroll");
+        Check(TabletLayout.FollowSelection(0, 12, 16, 12, false) == 1, "selection below view scrolls down");
+        Check(TabletLayout.FollowSelection(3, 2, 16, 12, false) == 2, "selection above view scrolls up");
+        Check(TabletLayout.FollowSelection(3, 3, 16, 12, true) == 2, "header above selection kept visible");
+        Check(TabletLayout.FollowSelection(3, 3, 16, 12, false) == 3, "no header: stay");
+        Check(TabletLayout.FollowSelection(10, 0, 16, 12, false) == 0, "follow clamps to range");
+        // wheel delta to notches
+        int acc = 0;
+        Check(TabletLayout.WheelNotches(120, ref acc) == 1 && acc == 0, "120 = one notch up");
+        Check(TabletLayout.WheelNotches(-120, ref acc) == -1, "-120 = one notch down");
+        Check(TabletLayout.WheelNotches(240, ref acc) == 2, "240 = two notches");
+        acc = 0;
+        Check(TabletLayout.WheelNotches(40, ref acc) == 0 && TabletLayout.WheelNotches(40, ref acc) == 0 && TabletLayout.WheelNotches(40, ref acc) == 1 && acc == 0, "high-res wheel accumulates to a notch");
+        acc = 0;
+        Check(TabletLayout.WheelNotches(-60, ref acc) == 0 && TabletLayout.WheelNotches(-60, ref acc) == -1, "high-res wheel down");
+        acc = 0;
+        Check(TabletLayout.WheelNotches(1, ref acc) == 1 && TabletLayout.WheelNotches(-1, ref acc) == -1, "notch-unit deltas");
+        Check(TabletLayout.WheelNotches(0, ref acc) == 0, "no delta = no notch");
+        // hit-testing respects the wheel scroll offset
+        LRect area = TabletLayout.FullList;
+        float y0 = area.Y + 8f + 2f + 10f;
+        Check(TabletLayout.ListHit(area, 0, 16, area.X + 40f, y0) == 0, "hit first row at scroll 0");
+        Check(TabletLayout.ListHit(area, 3, 16, area.X + 40f, y0) == 3, "hit row 3 at scroll 3");
     }
 }
