@@ -76,6 +76,7 @@ namespace DELIB_K9
         {
             if (!onDuty)
             {
+                try { CareerService.Save("off duty"); } catch { }
                 K9Partner.Remove();
                 K9Ui.Notify(K9Ui.Tone.Info, "partner removed for off-duty.");
             }

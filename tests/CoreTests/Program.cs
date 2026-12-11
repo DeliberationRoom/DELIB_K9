@@ -1,3 +1,4 @@
+using System.IO;
 using System;
 using System.Collections.Generic;
 using DELIB_K9.Core;
@@ -26,6 +27,7 @@ internal static class Program
         TabletLayoutTests();
         HudLayoutTests();
         TabletHomeTests();
+        CareerStoreTests();
         Console.WriteLine("passed " + _pass + ", failed " + _fail);
         return _fail == 0 ? 0 : 1;
     }
@@ -332,5 +334,99 @@ internal static class Program
                 if (width < 0 || width > 2) even = false;
             }
         Check(even, "concentric 1px ring stays 0-2px wide on the steep half (no stubs or gaps)");
+    }
+
+    private static void CareerStoreTests()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "k9store_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            // absolute path next to the plugin DLL
+            string dll = Path.Combine(Path.Combine(Path.Combine(root, "game"), "plugins"), Path.Combine("LSPDFR", "DELIB_K9.dll"));
+            string dd = CareerStore.ResolveDataDir(dll, null, "C:\\elsewhere");
+            Check(Path.IsPathRooted(dd) && dd == Path.Combine(Path.GetDirectoryName(dll), "DELIB_K9"), "datadir next to plugin dll: " + dd);
+            string fb = CareerStore.ResolveDataDir(null, Path.Combine(root, "game"), null);
+            Check(Path.IsPathRooted(fb) && fb.EndsWith(Path.Combine("plugins", Path.Combine("LSPDFR", "DELIB_K9"))), "datadir fallback absolute");
+
+            // virtual store mapping
+            string vs = CareerStore.VirtualStorePath(@"C:\Program Files (x86)\Steam\x\K9Career.json", @"C:\Users\u\AppData\Local");
+            Check(vs == Path.Combine(@"C:\Users\u\AppData\Local", Path.Combine("VirtualStore", @"Program Files (x86)\Steam\x\K9Career.json")), "virtualstore path: " + vs);
+            Check(CareerStore.VirtualStorePath(@"D:\Games\K9Career.json", @"C:\LA") == null, "virtualstore only for Program Files");
+
+            var dog = new K9Career(); string err;
+            dog.TryCreate("Bruno", "Labrador Retriever", Specialty.Sniff, "2026-12-10 21:00", out err);
+            dog.AddXp(800); dog.AddBond(20); dog.Finds = 4; dog.Shifts = 3; dog.SecondsOnDuty = 1234;
+            string dogJson = JsonLite.Serialize(dog.ToJson());
+            string emptyJson = JsonLite.Serialize(new K9Career().ToJson());
+
+            // round trip through disk
+            string d1 = Path.Combine(root, "a"); Directory.CreateDirectory(d1);
+            string f1 = Path.Combine(d1, CareerStore.FileName);
+            CareerStore.Write(f1, dogJson, true);
+            var r = CareerStore.Load(d1, null);
+            Check(r.Career.Created && r.Career.Name == "Bruno" && r.Career.Breed == "Labrador Retriever" && r.Career.Specialty == Specialty.Sniff
+                  && r.Career.Xp == 800 && r.Career.Bond == 20 && r.Career.Finds == 4 && r.Career.Shifts == 3 && r.Career.SecondsOnDuty == 1234, "disk roundtrip");
+            Check(!File.Exists(f1 + ".tmp"), "no temp file left");
+
+            // backup keeps previous version
+            dog.AddXp(100);
+            CareerStore.Write(f1, JsonLite.Serialize(dog.ToJson()), true);
+            Check(File.Exists(f1 + ".bak") && K9Career.FromJson(JsonLite.ParseObject(File.ReadAllText(f1 + ".bak"))).Xp == 800, "bak holds previous save");
+            Check(CareerStore.Load(d1, null).Career.Xp == 900, "main holds newest save");
+
+            // corrupt main -> backup
+            File.WriteAllText(f1, "{ not json");
+            r = CareerStore.Load(d1, null);
+            Check(r.Career.Created && r.Career.Xp == 800 && r.FromBackup, "corrupt main falls back to bak");
+            Check(Directory.GetFiles(d1, "K9Career.json.bad-*").Length == 1, "corrupt main kept as .bad");
+            Check(CareerStore.Load(d1, null).Career.Xp == 800, "recovered career written back to main");
+
+            // empty main, bak has dog -> bak
+            File.WriteAllText(f1, emptyJson);
+            r = CareerStore.Load(d1, null);
+            Check(r.Career.Created && r.Career.Name == "Bruno" && r.FromBackup, "empty main recovers dog from bak");
+
+            // backup never replaced by an empty career
+            File.WriteAllText(f1, emptyJson);
+            CareerStore.Write(f1, emptyJson, true);
+            Check(CareerStore.FileHasCreatedDog(f1 + ".bak"), "bak with dog not replaced by empty career");
+
+            // migration from legacy location
+            string d2 = Path.Combine(root, "b"); Directory.CreateDirectory(d2);
+            string legacy = Path.Combine(root, "legacy_K9Career.json");
+            File.WriteAllText(legacy, dogJson);
+            r = CareerStore.Load(d2, new[] { Path.Combine(root, "missing.json"), legacy });
+            Check(r.Migrated && r.Career.Name == "Bruno" && r.Career.Xp == 800, "migrate created dog from legacy path");
+            Check(CareerStore.FileHasCreatedDog(Path.Combine(d2, CareerStore.FileName)), "migrated dog saved to new location");
+
+            // migration from VirtualStore when main is the empty default
+            string d3 = Path.Combine(root, "c"); Directory.CreateDirectory(d3);
+            File.WriteAllText(Path.Combine(d3, CareerStore.FileName), emptyJson);
+            string vsFile = Path.Combine(root, "vs_K9Career.json");
+            File.WriteAllText(vsFile, dogJson);
+            r = CareerStore.Load(d3, new[] { vsFile });
+            Check(r.Migrated && r.Career.Created && r.Career.Xp == 800, "migrate from VirtualStore over empty main");
+
+            // main with a dog wins over legacy
+            string other = Path.Combine(root, "other.json");
+            var dog2 = new K9Career(); dog2.TryCreate("Other", "German Shepherd", Specialty.Bite, "", out err);
+            File.WriteAllText(other, JsonLite.Serialize(dog2.ToJson()));
+            r = CareerStore.Load(d3, new[] { other });
+            Check(!r.Migrated && r.Career.Name == "Bruno", "existing dog not replaced by legacy");
+
+            // nothing anywhere
+            string d4 = Path.Combine(root, "d");
+            r = CareerStore.Load(d4, new[] { Path.Combine(root, "nope.json") });
+            Check(!r.Career.Created && r.Source == null, "no files -> fresh career");
+
+            // legacy that is an empty career is not migrated
+            string d5 = Path.Combine(root, "e");
+            string legacyEmpty = Path.Combine(root, "legacy_empty.json");
+            File.WriteAllText(legacyEmpty, emptyJson);
+            r = CareerStore.Load(d5, new[] { legacyEmpty });
+            Check(!r.Migrated && !r.Career.Created, "empty legacy not migrated");
+        }
+        finally { try { Directory.Delete(root, true); } catch { } }
     }
 }

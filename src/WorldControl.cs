@@ -14,7 +14,7 @@ namespace DELIB_K9
     /// </summary>
     internal static class WorldControl
     {
-        private const string SettingsFile = CareerService.DataDir + @"\Settings.json";
+        private static readonly string SettingsFile = System.IO.Path.Combine(CareerService.DataDir, "Settings.json");
         private const ulong SET_WEATHER_TYPE_OVERTIME_PERSIST = 0xFB5045B7C42B75BF;
         private const ulong CLEAR_OVERRIDE_WEATHER = 0x338D2E3477711050;
         private const ulong GET_MILLISECONDS_PER_GAME_MINUTE = 0x2F8B4D1C595B11DB;
