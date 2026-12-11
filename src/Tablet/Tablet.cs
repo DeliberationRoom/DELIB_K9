@@ -693,6 +693,8 @@ namespace DELIB_K9
             {
                 if (_wasVisible) { _wasVisible = false; _hiddenAt = now; }
                 if (_ghost == null) return;
+                // No fade-out over the slow-mo Send picker or the look-at marker: they own the screen straight away.
+                if (K9SendPicker.Active || K9Targeting.Active) { _ghost = null; return; }
                 float t = unchecked(now - _hiddenAt) / TabletLayout.FadeOutMs;
                 if (t >= 1f || t < 0f) { _ghost = null; return; }
                 v = _ghost;

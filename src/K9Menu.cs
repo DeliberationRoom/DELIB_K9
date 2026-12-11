@@ -264,38 +264,46 @@ namespace DELIB_K9
                 float x = res.Width - w - 26f * sc;
                 float y = 70f * sc;
                 var g = e.Graphics;
-                K9Ui.Rect(g, x - 5f * sc, y - 5f * sc, w + 10f * sc, h + 10f * sc, K9Ui.Frame);
+                // MDT style: 1px border, navy panel, accent stripe, selection row with accent bar (same as the F18 tablet).
+                K9Ui.Rect(g, x - 1f, y - 1f, w + 2f, h + 2f, K9Ui.Frame);
                 K9Ui.Rect(g, x, y, w, h, K9Ui.Panel);
-                K9Ui.Rect(g, x, y, w, 4f * sc, K9Ui.Gold);
+                K9Ui.Rect(g, x, y, w, 3f * sc, K9Ui.Accent);
 
-                K9Ui.Icon(g, "paw", "", x + 30f * sc, y + 34f * sc, 0.8f * sc, K9Ui.Gold, K9Ui.Panel);
-                K9Ui.Txt(g, "K9 UNIT", 20f * sc, x + 52f * sc, y + 18f * sc, K9Ui.Text);
+                K9Ui.Icon(g, "paw", "", x + 32f * sc, y + 39f * sc, 0.8f * sc, K9Ui.Accent, K9Ui.Panel);
+                K9Ui.TxtStrong(g, "K9 UNIT", 19f * sc, x + 58f * sc, y + 16f * sc, K9Ui.Text);
                 string sub = K9Partner.IsEquippedCached
                     ? (K9Partner.IsCareerDog ? CareerService.Current.Name + "  |  Level " + CareerService.Level : K9Partner.Type + " partner equipped")
                     : (CareerService.HasDog ? CareerService.Current.Name + " in kennel" : "No partner equipped");
-                K9Ui.Txt(g, sub, 12f * sc, x + 52f * sc, y + 48f * sc, K9Ui.Muted);
-                K9Ui.Rect(g, x, y + 76f * sc, w, 1.5f * sc, K9Ui.Line);
+                K9Ui.Txt(g, K9Ui.Fit(sub, 12f * sc, w - 72f * sc), 12f * sc, x + 58f * sc, y + 46f * sc, K9Ui.Muted);
+                K9Ui.Rect(g, x + 14f * sc, y + 76f * sc, w - 28f * sc, Math.Max(1f, sc), K9Ui.Line);
 
                 float rowY = y + 86f * sc;
+                float rowTextH = K9Ui.Height(14f * sc);
                 for (int i = 0; i < items.Count; i++)
                 {
                     bool selected = i == _selected;
-                    K9Ui.Rect(g, x + 14f * sc, rowY, w - 28f * sc, rowH - 4f * sc, selected ? K9Ui.Gold : K9Ui.Tile);
-                    K9Ui.Txt(g, items[i], 14f * sc, x + 26f * sc, rowY + 6f * sc, selected ? K9Ui.Ink : K9Ui.Text);
+                    float rh = rowH - 4f * sc;
+                    K9Ui.Rect(g, x + 14f * sc, rowY, w - 28f * sc, rh, selected ? K9Ui.Selection : K9Ui.Tile);
+                    if (selected) K9Ui.Rect(g, x + 14f * sc, rowY, 3f * sc, rh, K9Ui.Accent);
+                    K9Ui.Txt(g, K9Ui.Fit(items[i], 14f * sc, w - 56f * sc), 14f * sc, x + 28f * sc,
+                        Core.HudLayout.CenterTextY(rowY, rh, rowTextH), selected ? K9Ui.Text : K9Ui.Muted);
                     rowY += rowH;
                 }
 
-                K9Ui.Rect(g, x, y + h - 40f * sc, w, 1.5f * sc, K9Ui.Line);
-                float hx = x + 18f * sc, hy = y + h - 26f * sc;
+                K9Ui.Rect(g, x + 14f * sc, y + h - 40f * sc, w - 28f * sc, Math.Max(1f, sc), K9Ui.Line);
+                float hx = x + 18f * sc, hy = y + h - 28f * sc;
                 hx = K9Ui.KeyHint(g, "Up/Down", "Move", hx, hy, sc);
                 hx = K9Ui.KeyHint(g, "Enter", "Select", hx, hy, sc);
                 K9Ui.KeyHint(g, "Esc", "Close", hx, hy, sc);
 
                 if (_keyCapture)
                 {
-                    K9Ui.Rect(g, x + 14f * sc, y + h - 84f * sc, w - 28f * sc, 38f * sc, K9Ui.Ink);
-                    K9Ui.Txt(g, "Press a letter, number, End or F13-F24 for " + (_captureCommand ?? "command"), 13f * sc,
-                        x + 24f * sc, y + h - 74f * sc, K9Ui.Gold);
+                    float cy = y + h - 84f * sc, ch = 38f * sc;
+                    K9Ui.Rect(g, x + 14f * sc, cy, w - 28f * sc, ch, K9Ui.Selection);
+                    K9Ui.Rect(g, x + 14f * sc, cy, 3f * sc, ch, K9Ui.Amber);
+                    string cap = "Press a letter, number, End or F13-F24 for " + (_captureCommand ?? "command");
+                    K9Ui.Txt(g, K9Ui.Fit(cap, 13f * sc, w - 56f * sc), 13f * sc, x + 28f * sc,
+                        Core.HudLayout.CenterTextY(cy, ch, K9Ui.Height(13f * sc)), K9Ui.Amber);
                 }
             }
             catch (AccessViolationException)

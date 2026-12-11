@@ -13,23 +13,27 @@ namespace DELIB_K9
     {
         internal enum Tone { Info, Warn, Alert, Good }
 
-        // Palette (matches the tablet v2 mockup)
+        // Palette: the same MDT navy + blue accent as the F18 tablet (TabletRenderer) and the other DELIB mods.
         internal static readonly Color Backdrop = Color.FromArgb(150, 0, 0, 0);
-        internal static readonly Color Frame = Color.FromArgb(255, 9, 13, 22);
-        internal static readonly Color Panel = Color.FromArgb(250, 15, 22, 36);
-        internal static readonly Color Card = Color.FromArgb(255, 21, 30, 48);
-        internal static readonly Color Tile = Color.FromArgb(255, 30, 41, 62);
-        internal static readonly Color TileHi = Color.FromArgb(255, 38, 52, 78);
-        internal static readonly Color Line = Color.FromArgb(255, 44, 56, 80);
-        internal static readonly Color Gold = Color.FromArgb(255, 212, 170, 72);
+        internal static readonly Color Frame = Color.FromArgb(255, 42, 59, 85);        // 1px border around panels
+        internal static readonly Color Panel = Color.FromArgb(246, 11, 18, 30);
+        internal static readonly Color Card = Color.FromArgb(255, 19, 30, 47);
+        internal static readonly Color Tile = Color.FromArgb(255, 19, 30, 47);
+        internal static readonly Color TileHi = Color.FromArgb(255, 29, 44, 67);
+        internal static readonly Color Selection = Color.FromArgb(255, 23, 47, 82);
+        internal static readonly Color Line = Color.FromArgb(255, 42, 59, 85);
+        internal static readonly Color Accent = Color.FromArgb(255, 84, 164, 255);
+        internal static readonly Color Gold = Color.FromArgb(255, 214, 172, 84);       // career / rank only
         internal static readonly Color GoldDim = Color.FromArgb(255, 150, 120, 52);
-        internal static readonly Color Ink = Color.FromArgb(255, 18, 22, 30);
-        internal static readonly Color Text = Color.FromArgb(255, 236, 240, 246);
-        internal static readonly Color Muted = Color.FromArgb(255, 150, 162, 182);
-        internal static readonly Color Good = Color.FromArgb(255, 96, 200, 120);
-        internal static readonly Color Bad = Color.FromArgb(255, 226, 88, 80);
-        internal static readonly Color BarBack = Color.FromArgb(255, 48, 58, 78);
-        internal const string Font = "Arial";
+        internal static readonly Color Ink = Color.FromArgb(255, 11, 18, 30);
+        internal static readonly Color Text = Color.FromArgb(255, 236, 242, 250);
+        internal static readonly Color Muted = Color.FromArgb(255, 150, 167, 192);
+        internal static readonly Color Amber = Color.FromArgb(255, 240, 182, 84);
+        internal static readonly Color Good = Color.FromArgb(255, 74, 206, 132);
+        internal static readonly Color Bad = Color.FromArgb(255, 236, 94, 94);
+        internal static readonly Color BarBack = Color.FromArgb(255, 42, 59, 85);
+        internal const string Font = "Segoe UI";
+        internal const string FontStrong = "Segoe UI Semibold";
 
         private const string NotifyTxd = "web_lossantospolicedept";
         private static bool _txdRequested;
@@ -173,16 +177,77 @@ namespace DELIB_K9
             }
         }
 
-        /// <summary>Key-cap hint like [Enter] Select.</summary>
+        /// <summary>Key-cap hint like [Enter] Select (bordered navy key cap, white key, muted label).</summary>
         internal static float KeyHint(Graphics g, string key, string label, float x, float y, float s)
         {
             float size = 12f * s;
-            float kw = Width(key, size) + 12f * s;
-            Rect(g, x, y - 2f * s, kw, 20f * s, Text);
-            Txt(g, key, size, x + 6f * s, y, Ink);
+            float kw = Width(key, size) + 14f * s;
+            float capH = 20f * s;
+            float th = Height(size);
+            Rect(g, x, y - 2f * s, kw, capH, Line);
+            Rect(g, x + 1f, y - 2f * s + 1f, kw - 2f, capH - 2f, TileHi);
+            Txt(g, key, size, x + 7f * s, Core.HudLayout.CenterTextY(y - 2f * s, capH, th), Text);
             x += kw + 6f * s;
-            Txt(g, label, size, x, y, Muted);
+            Txt(g, label, size, x, Core.HudLayout.CenterTextY(y - 2f * s, capH, th), Muted);
             return x + Width(label, size) + 20f * s;
+        }
+
+        internal static float Height(string font, float size)
+        {
+            try { return Graphics.MeasureText("Ag", font, size).Height; } catch { return size * 1.3f; }
+        }
+
+        internal static float Height(float size) { return Height(Font, size); }
+
+        /// <summary>
+        /// Bottom-centre hint bar in the MDT style: navy panel, 1px border, accent stripe on the left, text sized and
+        /// centred from its measured box. Render thread only.
+        /// </summary>
+        internal static void HintBar(Graphics g, string text, System.Drawing.Size res, int alpha)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            float s = Core.HudLayout.Scale(res.Height);
+            float size = 13f * s;
+            float tw = Width(text, size), th = Height(size);
+            float[] r = Core.HudLayout.HintBar(res.Width, res.Height, tw, th, s);
+            float maxText = r[2] - (r[4] - r[0]) - 18f * s;
+            string shown = Fit(text, size, maxText);
+            Rect(g, r[0] - 1f, r[1] - 1f, r[2] + 2f, r[3] + 2f, Fade(Line, alpha));
+            Rect(g, r[0], r[1], r[2], r[3], Fade(Panel, alpha));
+            Rect(g, r[0], r[1], 3f * s, r[3], Fade(Accent, alpha));
+            Txt(g, shown, size, r[4], r[5], Fade(Text, alpha));
+        }
+
+        /// <summary>Small label pill above a screen box (clamped to the screen).</summary>
+        internal static void LabelPill(Graphics g, string text, RectangleF box, Color accent, System.Drawing.Size res)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            float s = Core.HudLayout.Scale(res.Height);
+            float size = 12f * s;
+            float tw = WidthStrong(text, size), th = Height(FontStrong, size);
+            float[] r = Core.HudLayout.LabelAbove(box.X, box.Y, box.Width, box.Height, tw, th, res.Width, res.Height, s);
+            Rect(g, r[0], r[1], r[2], r[3], Panel);
+            Rect(g, r[0], r[1] + r[3] - 2f * s, r[2], 2f * s, accent);
+            g.DrawText(text, FontStrong, size, new PointF(r[0] + 8f * s, Core.HudLayout.CenterTextY(r[1], r[3] - 2f * s, th)), accent);
+        }
+
+        internal static float WidthStrong(string s, float size)
+        {
+            if (string.IsNullOrEmpty(s)) return 0f;
+            try { return Graphics.MeasureText(s, FontStrong, size).Width; } catch { return s.Length * size * 0.58f; }
+        }
+
+        internal static void TxtStrong(Graphics g, string s, float size, float x, float y, Color c)
+        {
+            if (string.IsNullOrEmpty(s)) return;
+            g.DrawText(s, FontStrong, size, new PointF(x, y), c);
+        }
+
+        internal static Color Fade(Color c, int alpha)
+        {
+            if (alpha >= 255) return c;
+            if (alpha <= 0) return Color.FromArgb(0, c);
+            return Color.FromArgb(c.A * alpha / 255, c);
         }
     }
 }

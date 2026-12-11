@@ -24,6 +24,7 @@ internal static class Program
         Registry();
         Json();
         TabletLayoutTests();
+        HudLayoutTests();
         Console.WriteLine("passed " + _pass + ", failed " + _fail);
         return _fail == 0 ? 0 : 1;
     }
@@ -220,5 +221,36 @@ internal static class Program
         Check(TabletLayout.FitText("abc", 0f, m) == "", "fit: no width");
         Check(TabletLayout.CycleChip("<  Extra Sunny  >") == "Extra Sunny", "chip strips arrows");
         Check(TabletLayout.CycleChip("plain") == "plain" && TabletLayout.CycleChip(null) == "", "chip passthrough");
+    }
+
+    private static void HudLayoutTests()
+    {
+        Check(Near(HudLayout.Scale(1080f), 1f), "hud scale 1080p = 1");
+        Check(Near(HudLayout.Scale(1440f), 1440f / 1080f), "hud scale 1440p");
+        Check(Near(HudLayout.Scale(300f), 0.6f), "hud scale floor");
+        float[] r = HudLayout.HintBar(1920f, 1080f, 500f, 18f, 1f);
+        Check(r.Length == 6, "hint bar returns 6 values");
+        Check(Near(r[0] + r[2] / 2f, 960f, 1.01), "hint bar centred");
+        Check(r[1] + r[3] < 1080f - 40f, "hint bar clear of the bottom edge");
+        Check(r[4] > r[0] && r[4] + 500f <= r[0] + r[2] + 0.01f, "hint text inside the bar");
+        Check(r[5] >= r[1] && r[5] + 18f <= r[1] + r[3] + 0.51f, "hint text vertically inside");
+        Check(Near(r[5] - r[1], (r[1] + r[3]) - (r[5] + 18f), 1.01), "hint text vertically centred");
+        float[] wide = HudLayout.HintBar(800f, 600f, 5000f, 18f, 1f);
+        Check(wide[0] >= 0f && wide[0] + wide[2] <= 800f, "over-long hint clamped to the screen");
+        Check(Near(HudLayout.CenterTextY(100f, 40f, 20f), 110f), "centre text y");
+        float[] p = HudLayout.LabelAbove(100f, 300f, 40f, 100f, 80f, 16f, 1920f, 1080f, 1f);
+        Check(p[1] + p[3] <= 300f, "label above the box");
+        Check(Near(p[0] + p[2] / 2f, 120f, 1.01), "label centred on the box");
+        float[] edge = HudLayout.LabelAbove(1900f, 300f, 20f, 100f, 120f, 16f, 1920f, 1080f, 1f);
+        Check(edge[0] + edge[2] <= 1916.01f, "label clamped at the right edge");
+        float[] left = HudLayout.LabelAbove(-30f, 300f, 20f, 100f, 120f, 16f, 1920f, 1080f, 1f);
+        Check(left[0] >= 4f, "label clamped at the left edge");
+        float[] top = HudLayout.LabelAbove(500f, 2f, 40f, 100f, 80f, 16f, 1920f, 1080f, 1f);
+        Check(top[1] >= 102f, "label flips below when no room above");
+        Check(HudLayout.FadeIn(255, 0f, 140f) == 0, "fade-in starts hidden");
+        Check(HudLayout.FadeIn(255, 140f, 140f) == 255, "fade-in done");
+        int mid = HudLayout.FadeIn(255, 70f, 140f);
+        Check(mid > 127 && mid < 255, "fade-in eases out");
+        Check(HudLayout.FadeIn(200, 1000f, 140f) == 200, "fade-in keeps base alpha");
     }
 }

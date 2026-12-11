@@ -37,6 +37,7 @@ namespace DELIB_K9
         private static bool _renderHooked;
         private static List<Entry> _snapshot = new List<Entry>();
         private static bool _holdMode;
+        private static int _shownAt;
 
         internal static bool Active { get { return _active; } }
 
@@ -401,6 +402,7 @@ namespace DELIB_K9
             if (on)
             {
                 if (_renderHooked) return;
+                _shownAt = Environment.TickCount;
                 Game.RawFrameRender += Render;
                 _renderHooked = true;
             }
@@ -422,27 +424,35 @@ namespace DELIB_K9
             {
                 Rage.Graphics g = e.Graphics;
                 Size res = Game.Resolution;
+                int alpha = Core.HudLayout.FadeIn(255, unchecked(Environment.TickCount - _shownAt), 140f);
+                float s = Core.HudLayout.Scale(res.Height);
+                Entry hovered = null;
                 foreach (Entry en in entries)
                 {
-                    Color c = en.Suspect ? Color.FromArgb(255, 235, 45, 45) : Color.FromArgb(255, 255, 255, 255);
-                    float t = en.Hovered ? 3f : 1.5f;
+                    // red = suspect, white = everyone else (same meaning as before, MDT red / white)
+                    Color c = K9Ui.Fade(en.Suspect ? K9Ui.Bad : K9Ui.Text, alpha);
+                    float t = (en.Hovered ? 2.5f : 1.5f) * Math.Max(1f, s);
                     RectangleF b = en.Box;
-                    if (en.Hovered) g.DrawRectangle(b, Color.FromArgb(55, c.R, c.G, c.B));
-                    g.DrawRectangle(new RectangleF(b.X, b.Y, b.Width, t), c);
-                    g.DrawRectangle(new RectangleF(b.X, b.Bottom - t, b.Width, t), c);
-                    g.DrawRectangle(new RectangleF(b.X, b.Y, t, b.Height), c);
-                    g.DrawRectangle(new RectangleF(b.Right - t, b.Y, t, b.Height), c);
-                    if (en.Hovered)
-                        g.DrawText(en.Suspect ? "SEND K9 (suspect)" : "SEND K9", "Arial", 13f, new PointF(b.X, b.Y - 18f), c);
+                    if (en.Hovered) { g.DrawRectangle(b, Color.FromArgb(45 * alpha / 255, c.R, c.G, c.B)); hovered = en; }
+                    // corner brackets read cleaner than a full box and keep the ped visible
+                    float arm = Math.Min(b.Width, b.Height) * 0.28f;
+                    g.DrawRectangle(new RectangleF(b.X, b.Y, arm, t), c);
+                    g.DrawRectangle(new RectangleF(b.X, b.Y, t, arm), c);
+                    g.DrawRectangle(new RectangleF(b.Right - arm, b.Y, arm, t), c);
+                    g.DrawRectangle(new RectangleF(b.Right - t, b.Y, t, arm), c);
+                    g.DrawRectangle(new RectangleF(b.X, b.Bottom - t, arm, t), c);
+                    g.DrawRectangle(new RectangleF(b.X, b.Bottom - arm, t, arm), c);
+                    g.DrawRectangle(new RectangleF(b.Right - arm, b.Bottom - t, arm, t), c);
+                    g.DrawRectangle(new RectangleF(b.Right - t, b.Bottom - arm, t, arm), c);
                 }
+                if (hovered != null)
+                    K9Ui.LabelPill(g, hovered.Suspect ? "SEND K9  -  SUSPECT" : "SEND K9", hovered.Box,
+                        hovered.Suspect ? K9Ui.Bad : K9Ui.Accent, res);
 
-                float hintWidth = 640f;
-                var hintRect = new RectangleF(res.Width / 2f - hintWidth / 2f, res.Height - 54f, hintWidth, 26f);
-                g.DrawRectangle(hintRect, Color.FromArgb(170, 4, 10, 16));
                 string text = _holdMode
-                    ? "K9 SEND  -  click a person to send the dog  -  release " + Config.SendPickKey + " to cancel   (red = suspect, white = other)"
-                    : "K9 SEND  -  click a person, or Enter for who you look at  -  Esc to cancel   (red = suspect, white = other)";
-                g.DrawText(text, "Arial", 12f, new PointF(hintRect.X + 14f, hintRect.Y + 5f), Color.FromArgb(235, 200, 220, 235));
+                    ? "K9 SEND   Click a person to send the dog   |   Release " + Config.SendPickKey + " to cancel   |   Red = suspect"
+                    : "K9 SEND   Click a person, or Enter for who you look at   |   Esc to cancel   |   Red = suspect";
+                K9Ui.HintBar(g, text, res, alpha);
             }
             catch { }
         }
